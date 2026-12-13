@@ -51,7 +51,7 @@ def safe_text(v):
     return str(v).strip() if v is not None else ""
 
 def get_streams(aid):
-    result = api(f"/activity/{urllib.parse.quote(str(aid))}/streams.json?types=watts,heartrate,velocity_smooth,cadence")
+    result = api(f"/activity/{urllib.parse.quote(str(aid))}/streams.json?types=watts,heartrate,velocity_smooth,cadence,distance")
     out = {}
     if isinstance(result, list):
         for item in result:
@@ -70,6 +70,22 @@ def sample(values):
     for i in range(0, len(values), STEP):
         block=[float(x) for x in values[i:i+STEP] if x is not None]
         out.append(round(sum(block)/len(block), 1) if block else 0)
+    return out
+
+def sample_distance_km(values):
+    """Devuelve la distancia acumulada al final de cada bloque, en km.
+    El stream distance de intervals.icu está expresado en metros; se toma
+    la última muestra de cada bloque para asociar el punto con su km real.
+    """
+    if not values: return []
+    out=[]
+    for i in range(0,len(values),STEP):
+        block=[]
+        for value in values[i:i+STEP]:
+            if value is None: continue
+            try: block.append(float(value))
+            except (TypeError,ValueError): pass
+        out.append(round(block[-1]/1000,3) if block else None)
     return out
 
 def best_efforts(watts):
@@ -226,6 +242,9 @@ for activity_index, a in enumerate(activities):
     if activity_index < MAX_STREAM_ACTIVITIES:
         hr=s.get("heartrate",[]); watts=s.get("watts",[])
         entry={"p":STEP,"hr":sample(hr),"z":hr_zones(hr)}
+        # Distancia acumulada en km: un valor por cada bloque de STEP segundos.
+        if s.get("distance"):
+            entry["d"]=sample_distance_km(s["distance"])
         if watts:
             entry["w"]=sample(watts); entry["c"]=best_efforts(watts)
             for k,v in entry["c"].items(): power_curve[k]=max(power_curve.get(k,0),v)
