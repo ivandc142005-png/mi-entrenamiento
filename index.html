@@ -235,18 +235,20 @@ function formatPaceChart(v){if(!Number.isFinite(v)||v<=0)return "–";const tota
 function createActivityChart(id, values, distances, metric, color, formatter, reverse=false){
  const canvas=document.getElementById(id);if(!canvas||!window.Chart||!Array.isArray(values)||values.length<2)return;
  if(activityCharts[id]){activityCharts[id].destroy();delete activityCharts[id]}
- const n=Math.min(values.length,Array.isArray(distances)?distances.length:0);
- const count=n>1?n:values.length;
- const labels=Array.from({length:count},(_,i)=>n>1&&distances[i]!=null&&Number.isFinite(Number(distances[i]))?`Km ${Number(distances[i]).toFixed(1)}`:"Distancia no disponible");
- const data=values.slice(0,count).map(v=>v==null||!Number.isFinite(Number(v))?null:Number(v));
+ const count=values.length;
+ const kmAt=i=>Array.isArray(distances)&&distances[i]!=null&&Number.isFinite(Number(distances[i]))?Number(distances[i]):null;
+ // Cada serie se presenta con el índice de muestra correspondiente (15 s).
+ // Si faltase algún punto de distancia, no se muestra el antiguo mensaje de error.
+ const labels=Array.from({length:count},(_,i)=>kmAt(i)!=null?`Km ${kmAt(i).toFixed(2)}`:"Km —");
+ const data=values.map(v=>v==null||!Number.isFinite(Number(v))?null:Number(v));
  const textColor=getComputedStyle(document.documentElement).getPropertyValue('--s').trim()||'#8b93a7';
  const gridColor=getComputedStyle(document.documentElement).getPropertyValue('--l').trim()||'#303544';
  const crosshair={id:'activityCrosshair',afterDraw(chart){const active=chart.getActiveElements();if(!active.length)return;const x=active[0].element.x,area=chart.chartArea,ctx=chart.ctx;ctx.save();ctx.beginPath();ctx.setLineDash([4,4]);ctx.lineWidth=1.5;ctx.strokeStyle=color;ctx.moveTo(x,area.top);ctx.lineTo(x,area.bottom);ctx.stroke();ctx.restore()}};
- activityCharts[id]=new Chart(canvas,{type:'line',data:{labels,datasets:[{label:metric,data,borderColor:color,backgroundColor:color+'22',borderWidth:2.2,pointRadius:0,pointHoverRadius:4,pointHitRadius:18,tension:.22,fill:true,spanGaps:false}]},options:{responsive:true,maintainAspectRatio:false,animation:false,normalized:true,interaction:{mode:'index',intersect:false},events:['mousemove','mouseout','click','touchstart','touchmove'],plugins:{legend:{display:false},crosshair:{},tooltip:{enabled:true,mode:'index',intersect:false,displayColors:false,backgroundColor:'#171b25',titleColor:'#fff',bodyColor:'#fff',padding:10,callbacks:{title(items){return items.length?labels[items[0].dataIndex]:''},label(ctx){return `${metric}: ${formatter(ctx.parsed.y)} ${metric==='Potencia'?'W':metric==='Pulso'?'ppm':metric==='Velocidad'?'km/h':'min/km'}`}}}},scales:{x:{type:'category',grid:{display:false},ticks:{color:textColor,maxTicksLimit:6,maxRotation:0,autoSkip:true,font:{size:10}},title:{display:true,text:'Distancia',color:textColor,font:{size:10}}},y:{reverse,grid:{color:gridColor},ticks:{color:textColor,maxTicksLimit:5,font:{size:10},callback(value){return formatter(value)}},title:{display:true,text:metric,color:textColor,font:{size:10}}}}},plugins:[crosshair]});
+ activityCharts[id]=new Chart(canvas,{type:'line',data:{labels,datasets:[{label:metric,data,borderColor:color,backgroundColor:color+'22',borderWidth:2.2,pointRadius:0,pointHoverRadius:4,pointHitRadius:18,tension:.22,fill:true,spanGaps:false}]},options:{responsive:true,maintainAspectRatio:false,animation:false,normalized:true,interaction:{mode:'index',intersect:false},events:['mousemove','mouseout','click','touchstart','touchmove'],plugins:{legend:{display:false},crosshair:{},tooltip:{enabled:true,mode:'index',intersect:false,displayColors:false,backgroundColor:'#171b25',titleColor:'#fff',bodyColor:'#fff',padding:10,callbacks:{title(items){if(!items.length)return '';const km=kmAt(items[0].dataIndex);return km!=null?`Km ${km.toFixed(2)}`:'Km —'},label(ctx){return `${metric}: ${formatter(ctx.parsed.y)} ${metric==='Potencia'?'W':metric==='Pulso'?'ppm':metric==='Velocidad'?'km/h':'min/km'}`}}}},scales:{x:{type:'category',grid:{display:false},ticks:{color:textColor,maxTicksLimit:6,maxRotation:0,autoSkip:true,font:{size:10}},title:{display:true,text:'Distancia',color:textColor,font:{size:10}}},y:{reverse,grid:{color:gridColor},ticks:{color:textColor,maxTicksLimit:5,font:{size:10},callback(value){return formatter(value)}},title:{display:true,text:metric,color:textColor,font:{size:10}}}}},plugins:[crosshair]});
 }
 function renderActivityCharts(a){
  const S=(D.series||{})[a.f+"|"+a.t+"|"+a.s];if(!S||!window.Chart)return;
- const distance=Array.isArray(S.d)?S.d:[];
+ const distance=Array.isArray(S.dist)?S.dist:Array.isArray(S.km)?S.km:Array.isArray(S.d)?S.d:[];
  if(S.hr&&S.hr.length>1)createActivityChart(`chart-hr-${a.i}`,S.hr,distance,"Pulso","#f4506a",v=>Math.round(v));
  if(a.t!=="G"&&Array.isArray(S.w)&&S.w.filter(v=>v!=null&&Number.isFinite(Number(v))&&Number(v)>0).length>1)createActivityChart(`chart-pw-${a.i}`,S.w,distance,"Potencia","#38bdf8",v=>Math.round(v));
  if(S.v&&S.v.length>1){

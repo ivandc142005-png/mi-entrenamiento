@@ -51,7 +51,7 @@ def safe_text(v):
     return str(v).strip() if v is not None else ""
 
 def get_streams(aid):
-    result = api(f"/activity/{urllib.parse.quote(str(aid))}/streams.json?types=watts,heartrate,velocity_smooth,cadence,distance")
+    result = api(f"/activity/{urllib.parse.quote(str(aid))}/streams.json?types=time,watts,heartrate,velocity_smooth,cadence,distance")
     out = {}
     if isinstance(result, list):
         for item in result:
@@ -72,20 +72,56 @@ def sample(values):
         out.append(round(sum(block)/len(block), 1) if block else 0)
     return out
 
+def distance_stream_m(streams):
+    """Distancia acumulada en metros, usando distance o velocidad como respaldo."""
+    raw=streams.get("distance") or []
+    if any(v is not None for v in raw):
+        out=[]
+        for value in raw:
+            try:
+                x=float(value)
+                out.append(x if math.isfinite(x) else None)
+            except (TypeError,ValueError): out.append(None)
+        if any(v is not None for v in out): return out
+
+    # Fallback: integra velocity_smooth (m/s) respecto al stream time (s).
+    velocity=streams.get("velocity_smooth") or []
+    times=streams.get("time") or []
+    if not velocity: return []
+    n=min(len(velocity),len(times)) if times else len(velocity)
+    if n==0: return []
+    out=[]; total=0.0; previous_t=None; previous_v=None
+    for i in range(n):
+        try: v=float(velocity[i])
+        except (TypeError,ValueError): v=0.0
+        if not math.isfinite(v) or v<0: v=0.0
+        if times:
+            try: current_t=float(times[i])
+            except (TypeError,ValueError): current_t=float(i)
+        else:
+            current_t=float(i)
+        if previous_t is not None:
+            dt=current_t-previous_t
+            if not math.isfinite(dt) or dt<=0: dt=1.0
+            # Integración trapezoidal: más estable que usar solo la velocidad final.
+            total += ((previous_v if previous_v is not None else v)+v)*0.5*dt
+        out.append(total)
+        previous_t=current_t; previous_v=v
+    return out
+
 def sample_distance_km(values):
-    """Devuelve la distancia acumulada al final de cada bloque, en km.
-    El stream distance de intervals.icu está expresado en metros; se toma
-    la última muestra de cada bloque para asociar el punto con su km real.
-    """
+    """Muestrea la distancia acumulada al final de cada bloque de 15 s, en km."""
     if not values: return []
     out=[]
     for i in range(0,len(values),STEP):
         block=[]
         for value in values[i:i+STEP]:
             if value is None: continue
-            try: block.append(float(value))
+            try:
+                x=float(value)
+                if math.isfinite(x): block.append(x)
             except (TypeError,ValueError): pass
-        out.append(round(block[-1]/1000,3) if block else None)
+        out.append(round(block[-1]/1000,2) if block else None)
     return out
 
 def best_efforts(watts):
@@ -295,8 +331,14 @@ for activity_index, a in enumerate(activities):
             # Para actividades recientes no ciclistas se mantiene el dato si existe.
             entry["w"]=sample(watts)
             entry["c"]=best_efforts(watts)
-        if s.get("distance"):
-            entry["d"]=sample_distance_km(s["distance"])
+        # La distancia se guarda explícitamente como "dist" (km), con el
+        # mismo muestreo de 15 s que el resto de series. Si intervals.icu no
+        # entrega distance, se reconstruye integrando velocidad por tiempo.
+        distance_m=distance_stream_m(s)
+        if distance_m:
+            entry["dist"]=sample_distance_km(distance_m)
+            # "d" se conserva temporalmente por compatibilidad con dashboards antiguos.
+            entry["d"]=entry["dist"]
         series[key]=entry
 
 wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={oldest60.isoformat()}&newest={now.isoformat()}")
