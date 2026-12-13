@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Actualiza datos.js desde intervals.icu. Solo usa la biblioteca estándar."""
+import os, json, base64, urllib.request, urllib.parse, datetime, re, math, sys, time
+from pathlib import Path
+
+ATHLETE = "i582249"  # mismo atleta que actualizar_streams.ps1
+BASE = "https://intervals.icu/api/v1"
+STEP = 15
+LTHR = 172
+MAX_STREAM_ACTIVITIES = 15
+ROOT = Path(__file__).resolve().parent
+DATA_FILE = ROOT / "datos.js"
+
+KEY = os.environ.get("INTERVALS_API_KEY", "").strip()
+if not KEY:
+    raise SystemExit("Falta la variable de entorno INTERVALS_API_KEY.")
+AUTH = "Basic " + base64.b64encode(("API_KEY:" + KEY).encode("ascii")).decode("ascii")
+
+def api(path):
+    url = BASE + path
+    req = urllib.request.Request(url, headers={"Authorization": AUTH, "Accept": "application/json", "User-Agent": "training-dashboard-github-actions/1.0"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except Exception:
+            if attempt == 3: raise
+            time.sleep(2 ** attempt)
+
+def number(obj, *keys, default=None):
+    for key in keys:
+        v = obj.get(key) if isinstance(obj, dict) else None
+        if v is not None and v != "":
+            try: return float(v)
+            except (TypeError, ValueError): pass
+    return default
+
+def rounded(v, n=1):
+    return None if v is None else round(v, n)
+
+def activity_type(t):
+    if t in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide"): return "B"
+    if t in ("Run", "TrailRun", "VirtualRun"): return "C"
+    if t in ("WeightTraining", "Workout"): return "G"
+    return "O"
+
+def date_of(a):
+    return str(a.get("start_date_local") or a.get("start_date") or "")[:10]
+
+def safe_text(v):
+    return str(v).strip() if v is not None else ""
+
+def get_streams(aid):
+    result = api(f"/activity/{urllib.parse.quote(str(aid))}/streams.json?types=watts,heartrate,velocity_smooth,cadence")
+    out = {}
+    if isinstance(result, list):
+        for item in result:
+            if isinstance(item, dict) and item.get("type"):
+                out[item["type"]] = item.get("data") or []
+    elif isinstance(result, dict):
+        # Algunas respuestas entregan directamente {type: [values]}.
+        for k, v in result.items():
+            if isinstance(v, dict) and "data" in v: out[k] = v.get("data") or []
+            elif isinstance(v, list): out[k] = v
+    return out
+
+def sample(values):
+    if not values: return []
+    out=[]
+    for i in range(0, len(values), STEP):
+        block=[float(x) for x in values[i:i+STEP] if x is not None]
+        out.append(round(sum(block)/len(block), 1) if block else 0)
+    return out
+
+def best_efforts(watts):
+    result={}
+    if not watts: return result
+    vals=[0.0 if x is None else float(x) for x in watts]
+    # Ventanas en segundos; streams de intervals.icu son muestras a 1 Hz.
+    for seconds in (5, 60, 300, 1200):
+        if len(vals) < seconds: continue
+        total=sum(vals[:seconds]); best=total/seconds
+        for i in range(seconds, len(vals)):
+            total += vals[i] - vals[i-seconds]
+            best=max(best,total/seconds)
+        result[str(seconds)] = round(best)
+    return result
+
+def hr_zones(hr):
+    zones=[0,0,0,0,0]
+    for x in hr or []:
+        if x is None or float(x)<=0: continue
+        p=float(x)/LTHR
+        idx=0 if p<.85 else 1 if p<.90 else 2 if p<.95 else 3 if p<1 else 4
+        zones[idx]+=1
+    return [round(x/60,1) for x in zones]
+
+def stat(values, start, end, digits=0):
+    if not values or end <= start: return [None,None,None]
+    vals=[]
+    for x in values[max(0,start):min(len(values),end)]:
+        if x is not None:
+            try: vals.append(float(x))
+            except (TypeError,ValueError): pass
+    if not vals: return [None,None,None]
+    return [round(sum(vals)/len(vals),digits),round(min(vals),digits),round(max(vals),digits)]
+
+def laps_for(aid, streams):
+    try: payload=api(f"/activity/{urllib.parse.quote(str(aid))}/intervals")
+    except Exception as exc:
+        print(f"Aviso: no se pudieron descargar intervalos de {aid}: {exc}", file=sys.stderr); return []
+    intervals=payload.get("icu_intervals",[]) if isinstance(payload,dict) else []
+    rows=[]
+    for idx, lap in enumerate(intervals[:60],1):
+        label=safe_text(lap.get("label")) or f"Int. {idx}"
+        if lap.get("type"): label += " · " + safe_text(lap["type"]).lower()
+        start=int(number(lap,"start_index",default=0) or 0)
+        end=int(number(lap,"end_index",default=start) or start)
+        row=[label,int(number(lap,"moving_time",default=0) or 0),round(number(lap,"distance",default=0) or 0)]
+        row += stat(streams.get("velocity_smooth"),start,end,2)
+        row += stat(streams.get("watts"),start,end,0)
+        row += stat(streams.get("heartrate"),start,end,0)
+        row += stat(streams.get("cadence"),start,end,0)
+        rows.append(row)
+    return rows
+
+def parse_gym_description(description):
+    """Extrae líneas tipo ejercicio + series de una descripción/notas de Bevel.
+    Formato de salida idéntico al dashboard: {ejercicio: 'kgxreps,kgxreps'}.
+    """
+    found={}
+    if not description: return found
+    text=str(description).replace("\r","\n")
+    # Formas habituales: Press banca: 50x10, 60x8; Press banca - 50 kg x 10.
+    for line in text.splitlines():
+        line=line.strip(" \t-•;")
+        if not line or len(line)>240: continue
+        m=re.match(r"^(.{2,90}?)\s*[:：]\s*(.+)$",line)
+        if not m: continue
+        exercise=m.group(1).strip()
+        tail=m.group(2)
+        # Caso Bevel resumido: "3 x 10 @ 50 kg" (series x reps @ carga).
+        grouped=re.search(r"(\d+)\s*(?:series?\s*)?[x×]\s*(\d+)\s*(?:reps?)?\s*[@·-]\s*(\d+(?:[.,]\d+)?)\s*kg",tail,re.I)
+        vals=[]
+        if grouped:
+            sets,reps,weight=grouped.groups()
+            vals=[f"{float(weight.replace(',', '.')):g}x{int(reps)}"]*min(int(sets),30)
+        else:
+            # Caso por serie: "50 kg x 10, 55 kg x 8".
+            pairs=re.findall(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*(?:kg)?\s*[x×]\s*(\d+)(?!\w)",tail,re.I)
+            for weight,reps in pairs:
+                w=weight.replace(",",".")
+                try: vals.append(f"{float(w):g}x{int(reps)}")
+                except ValueError: pass
+        if vals: found[exercise]=",".join(vals)
+    return found
+
+def js_replace_property(source, key, value):
+    # Sustituye una propiedad de nivel superior, respetando strings y anidamiento.
+    m=re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:",source)
+    if not m: raise ValueError(f"No encuentro la propiedad {key} en datos.js")
+    start=m.end(); i=start
+    while i<len(source) and source[i].isspace(): i+=1
+    if source[i] not in "[{": raise ValueError(f"Valor inesperado para {key}")
+    stack=[]; in_str=False; quote=''; escape=False
+    for j in range(i,len(source)):
+        c=source[j]
+        if in_str:
+            if escape: escape=False
+            elif c=='\\': escape=True
+            elif c==quote: in_str=False
+            continue
+        if c in ('"',"'",'`'):
+            in_str=True; quote=c; continue
+        if c in "[{": stack.append(c)
+        elif c in "]}":
+            if stack: stack.pop()
+            if not stack:
+                return source[:i]+json.dumps(value,ensure_ascii=False,separators=(",",":"))+source[j+1:]
+    raise ValueError(f"No se pudo delimitar la propiedad {key}")
+
+now=datetime.datetime.now(datetime.timezone.utc).date()
+oldest=now-datetime.timedelta(days=56)
+oldest60=now-datetime.timedelta(days=60)
+activities=api(f"/athlete/{ATHLETE}/activities?oldest={oldest.isoformat()}&newest={now.isoformat()}")
+if not isinstance(activities,list): raise RuntimeError("La API no devolvió una lista de actividades; datos.js no se modificará.")
+activities=sorted(activities,key=lambda a: safe_text(a.get("start_date_local")),reverse=True)
+
+act_rows=[]; gym={}; notes={}; laps={}; series={}; power_curve={}; stream_count=0
+for a in activities:
+    f=date_of(a)
+    if not f: continue
+    typ=activity_type(a.get("type",""))
+    name=safe_text(a.get("name")) or "Actividad"
+    seconds=int(number(a,"moving_time",default=0) or 0)
+    distance=number(a,"distance",default=0) or 0
+    km=round(distance/1000,2)
+    elev=round(number(a,"total_elevation_gain",default=0) or 0)
+    avg_w=number(a,"average_watts")
+    np=number(a,"icu_weighted_avg_watts","weighted_average_watts")
+    load=number(a,"icu_training_load","training_load",default=0) or 0
+    hr=number(a,"average_heartrate")
+    hmax=number(a,"max_heartrate")
+    rpe=number(a,"perceived_exertion")
+    speed=number(a,"average_speed",default=0) or 0
+    dec=number(a,"decoupling")
+    act_rows.append([f,typ,name,km,seconds,elev,rounded(avg_w),rounded(np),rounded(load),rounded(hr,0),rounded(hmax,0),rounded(rpe),rounded(speed,3),rounded(dec)])
+    description=safe_text(a.get("description") or a.get("icu_athlete_notes") or a.get("athlete_notes") or a.get("notes"))
+    if description: notes[f+"|"+name]=description
+    if typ=="G":
+        parsed=parse_gym_description(description)
+        if parsed: gym[f]=parsed
+
+# Streams, zonas, intervalos y curva: últimas 15 actividades ordenadas cronológicamente.
+for activity_index, a in enumerate(activities):
+    f=date_of(a); typ=activity_type(a.get("type","")); seconds=int(number(a,"moving_time",default=0) or 0)
+    key=f"{f}|{typ}|{seconds}"
+    try: s=get_streams(a.get("id"))
+    except Exception as exc:
+        print(f"Aviso: streams no disponibles para {a.get('name')}: {exc}",file=sys.stderr); continue
+    stream_count+=1
+    # Las vueltas se calculan para las 8 semanas; los streams completos muestreados
+    # y zonas se guardan únicamente para las 15 actividades más recientes.
+    lap_rows=laps_for(a.get("id"),s)
+    if lap_rows: laps[key]=lap_rows
+    if activity_index < MAX_STREAM_ACTIVITIES:
+        hr=s.get("heartrate",[]); watts=s.get("watts",[])
+        entry={"p":STEP,"hr":sample(hr),"z":hr_zones(hr)}
+        if watts:
+            entry["w"]=sample(watts); entry["c"]=best_efforts(watts)
+            for k,v in entry["c"].items(): power_curve[k]=max(power_curve.get(k,0),v)
+        if s.get("velocity_smooth"): entry["v"]=sample(s["velocity_smooth"])
+        entry["l"]=lap_rows
+        series[key]=entry
+
+wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={oldest60.isoformat()}&newest={now.isoformat()}")
+if not isinstance(wellness,list) or not wellness:
+    raise RuntimeError("No se pudo descargar wellness; datos.js no se modificará.")
+wellness_rows=[]
+for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
+    day=safe_text(d.get("id"))[:10]
+    if not day: continue
+    hrv=number(d,"hrvSDNN","hrv")
+    sleep=number(d,"sleepSecs")
+    sleep_h=round(sleep/3600,2) if sleep is not None else None
+    wellness_rows.append([day,rounded(number(d,"ctl")),rounded(number(d,"atl")),rounded(number(d,"restingHR"),0),rounded(hrv),sleep_h,rounded(number(d,"sleepScore")),rounded(number(d,"vo2max")),number(d,"steps"),rounded(number(d,"weight"))])
+if not wellness_rows: raise RuntimeError("Wellness no contiene días utilizables; datos.js no se modificará.")
+
+source=DATA_FILE.read_text(encoding="utf-8")
+# Mantener cfg, eventos y el resto de la estructura original que consume index.html.
+for key,value in (("act",act_rows),("gym",gym),("notas",notes),("bienestar",wellness_rows),("vueltas",laps),("series",series),("curva42",power_curve)):
+    source=js_replace_property(source,key,value)
+source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
+DATA_FILE.write_text(source,encoding="utf-8")
+print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series y {len(gym)} sesiones de gimnasio con pesos detectados.")
