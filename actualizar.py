@@ -39,7 +39,7 @@ def rounded(v, n=1):
     return None if v is None else round(v, n)
 
 def activity_type(t):
-    if t in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide"): return "B"
+    if t in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide"): return "B"
     if t in ("Run", "TrailRun", "VirtualRun"): return "C"
     if t in ("WeightTraining", "Workout"): return "G"
     return "O"
@@ -89,17 +89,44 @@ def sample_distance_km(values):
     return out
 
 def best_efforts(watts):
+    """Mejores medias móviles de 5 s, 1, 5 y 20 min.
+
+    Se eliminan los nulos/ceros iniciales (tramo previo al inicio real de la
+    grabación). Los ceros posteriores sí se conservan: representan coasting.
+    Los nulos internos no se convierten en 0 ni penalizan artificialmente la
+    media; se excluyen del numerador y del número de muestras válidas.
+    """
     result={}
     if not watts: return result
-    vals=[0.0 if x is None else float(x) for x in watts]
-    # Ventanas en segundos; streams de intervals.icu son muestras a 1 Hz.
-    for seconds in (5, 60, 300, 1200):
-        if len(vals) < seconds: continue
-        total=sum(vals[:seconds]); best=total/seconds
-        for i in range(seconds, len(vals)):
-            total += vals[i] - vals[i-seconds]
-            best=max(best,total/seconds)
-        result[str(seconds)] = round(best)
+    vals=[]
+    for raw in watts:
+        if raw is None:
+            vals.append(None)
+            continue
+        try: value=float(raw)
+        except (TypeError,ValueError):
+            vals.append(None); continue
+        vals.append(value if math.isfinite(value) else None)
+    # Descarta únicamente el prefijo sin potencia; no elimina ceros posteriores.
+    first=next((i for i,v in enumerate(vals) if v is not None and v>0),None)
+    if first is None: return result
+    vals=vals[first:]
+    # Ventanas en segundos: el stream de intervals.icu se muestrea a 1 Hz.
+    for seconds in (5,60,300,1200):
+        if len(vals)<seconds: continue
+        total=0.0; count=0; best=None
+        for i,value in enumerate(vals):
+            if value is not None:
+                total+=value; count+=1
+            if i>=seconds:
+                old=vals[i-seconds]
+                if old is not None:
+                    total-=old; count-=1
+            if i>=seconds-1 and count:
+                candidate=total/count
+                if best is None or candidate>best: best=candidate
+        if best is not None and best>0:
+            result[str(seconds)]=round(best)
     return result
 
 def hr_zones(hr):
@@ -227,7 +254,10 @@ for a in activities:
         parsed=parse_gym_description(description)
         if parsed: gym[f]=parsed
 
-# Streams, zonas, intervalos y curva: últimas 15 actividades ordenadas cronológicamente.
+# Streams e intervalos: descargamos las actividades del periodo consultado.
+# Guardamos potencia y curva individual para todas las salidas de ciclismo de
+# los últimos 42 días; el resto de streams detallados se limita a las 15 últimas.
+oldest42=now-datetime.timedelta(days=42)
 for activity_index, a in enumerate(activities):
     f=date_of(a); typ=activity_type(a.get("type","")); seconds=int(number(a,"moving_time",default=0) or 0)
     key=f"{f}|{typ}|{seconds}"
@@ -235,21 +265,38 @@ for activity_index, a in enumerate(activities):
     except Exception as exc:
         print(f"Aviso: streams no disponibles para {a.get('name')}: {exc}",file=sys.stderr); continue
     stream_count+=1
-    # Las vueltas se calculan para las 8 semanas; los streams completos muestreados
-    # y zonas se guardan únicamente para las 15 actividades más recientes.
     lap_rows=laps_for(a.get("id"),s)
     if lap_rows: laps[key]=lap_rows
-    if activity_index < MAX_STREAM_ACTIVITIES:
-        hr=s.get("heartrate",[]); watts=s.get("watts",[])
-        entry={"p":STEP,"hr":sample(hr),"z":hr_zones(hr)}
-        # Distancia acumulada en km: un valor por cada bloque de STEP segundos.
+
+    hr=s.get("heartrate",[]); watts=s.get("watts",[])
+    is_recent=activity_index < MAX_STREAM_ACTIVITIES
+    is_42d_cycling=(typ=="B" and f>=oldest42.isoformat())
+    if is_42d_cycling and watts:
+        activity_curve=best_efforts(watts)
+        if activity_curve:
+            for duration,value in activity_curve.items():
+                power_curve[duration]=max(power_curve.get(duration,0),value)
+    else:
+        activity_curve={}
+
+    # Las salidas B de 42 días conservan su stream de vatios muestreado y su
+    # curva individual, aunque sean anteriores a las 15 actividades recientes.
+    if is_recent or is_42d_cycling:
+        entry={"p":STEP}
+        if is_recent:
+            entry["hr"]=sample(hr)
+            entry["z"]=hr_zones(hr)
+            if s.get("velocity_smooth"): entry["v"]=sample(s["velocity_smooth"])
+            entry["l"]=lap_rows
+        if is_42d_cycling:
+            if watts: entry["w"]=sample(watts)
+            if activity_curve: entry["c"]=activity_curve
+        elif is_recent and watts:
+            # Para actividades recientes no ciclistas se mantiene el dato si existe.
+            entry["w"]=sample(watts)
+            entry["c"]=best_efforts(watts)
         if s.get("distance"):
             entry["d"]=sample_distance_km(s["distance"])
-        if watts:
-            entry["w"]=sample(watts); entry["c"]=best_efforts(watts)
-            for k,v in entry["c"].items(): power_curve[k]=max(power_curve.get(k,0),v)
-        if s.get("velocity_smooth"): entry["v"]=sample(s["velocity_smooth"])
-        entry["l"]=lap_rows
         series[key]=entry
 
 wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={oldest60.isoformat()}&newest={now.isoformat()}")
@@ -271,4 +318,4 @@ for key,value in (("act",act_rows),("gym",gym),("notas",notes),("bienestar",well
     source=js_replace_property(source,key,value)
 source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
 DATA_FILE.write_text(source,encoding="utf-8")
-print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series y {len(gym)} sesiones de gimnasio con pesos detectados.")
+print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series, curva de potencia 42 días (Ride/VirtualRide y ciclismo equivalente) y {len(gym)} sesiones de gimnasio con pesos detectados.")

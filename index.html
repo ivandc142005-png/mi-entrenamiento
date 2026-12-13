@@ -248,7 +248,7 @@ function renderActivityCharts(a){
  const S=(D.series||{})[a.f+"|"+a.t+"|"+a.s];if(!S||!window.Chart)return;
  const distance=Array.isArray(S.d)?S.d:[];
  if(S.hr&&S.hr.length>1)createActivityChart(`chart-hr-${a.i}`,S.hr,distance,"Pulso","#f4506a",v=>Math.round(v));
- if(S.w&&S.w.length>1&&a.t!=="G")createActivityChart(`chart-pw-${a.i}`,S.w,distance,"Potencia","#38bdf8",v=>Math.round(v));
+ if(a.t!=="G"&&Array.isArray(S.w)&&S.w.filter(v=>v!=null&&Number.isFinite(Number(v))&&Number(v)>0).length>1)createActivityChart(`chart-pw-${a.i}`,S.w,distance,"Potencia","#38bdf8",v=>Math.round(v));
  if(S.v&&S.v.length>1){
   if(a.t==="B")createActivityChart(`chart-sp-${a.i}`,S.v.map(v=>v*3.6),distance,"Velocidad","#10b981",v=>Number(v).toFixed(1));
   else if(a.t==="C")createActivityChart(`chart-sp-${a.i}`,S.v.map(v=>v>.5?1000/v/60:null),distance,"Ritmo","#a78bfa",formatPaceChart,true);
@@ -344,7 +344,11 @@ function detalle2(a){const S=(D.series||{})[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?D.gy
  const mas=[M("FC media",a.hr," lpm"),M("FC máx",a.hx," lpm"),M("Potencia media",a.pm," W"),M("NP",a.np," W"),a.np?M("IF",n1(a.np/C.ftp,2))+M("VI",n1(a.np/a.pm,2)):"",a.t=="B"?M("Velocidad",n1(a.v*3.6,1)," km/h"):"",a.t=="C"?M("Ritmo",fP(a.v)," /km")+M("Eficiencia",n1(a.v*60/a.hr,2)):"",a.t!="G"?M("RPE",a.rpe," /10"):"",a.dc!=null&&a.s>=3600?M("Desacople",n1(a.dc,1)," %"):""].join("");
  const nd=`<div class="k" style="margin:0">Gráfica no disponible: ejecuta actualizar_streams.ps1 para descargar la serie de esta sesión.</div>`;
  const hr=box("Frecuencia cardíaca y zonas",(ok?activityChartMarkup("chart-hr-"+a.i):nd)+`<div class="k" style="margin:10px 0 0">Zonas según tu LTHR (${C.lthr} lpm) · media ${a.hr}, máxima ${a.hx}</div>`+zonas5(a,S));
- const pw=a.pm&&!o?box("Potencia y curva de potencia",(S&&S.w&&S.w.length>1?activityChartMarkup("chart-pw-"+a.i):`<div class="k" style="margin:0">Serie de potencia no disponible (actualizar_streams.ps1). Media ${a.pm} W · NP ${a.np} W · IF ${n1(a.np/C.ftp,2)}.</div>`)+`<h2 style="margin:18px 0 8px">Curva de potencia</h2>`+(S&&S.c?curvaSvg(S.c,D.curva42):`<div class="k" style="margin:0">Sin curva todavía.${a.n=="Test FTP"?" Tu test registró 244 W en 20 min.":""}</div>`)):"";
+ const wattsOk=!!(S&&Array.isArray(S.w)&&S.w.some(v=>v!=null&&Number.isFinite(Number(v))&&Number(v)>0));
+ const curveOk=!!(S&&S.c&&Object.values(S.c).some(v=>v!=null&&Number(v)>0));
+ const powerSummary=a.pm!=null||a.np!=null;
+ const showPower=a.t!="G"&&(wattsOk||curveOk||powerSummary);
+ const pw=showPower?box("Potencia y curva de potencia",(wattsOk&&S.w.length>1?activityChartMarkup("chart-pw-"+a.i):`<div class="k" style="margin:0">${powerSummary?`Potencia media ${a.pm??"–"} W · NP ${a.np??"–"} W.`:"Hay datos de potencia, pero no suficientes muestras para dibujar la gráfica de esta sesión."}</div>`)+`<h2 style="margin:18px 0 8px">Curva de potencia</h2>`+(curveOk?curvaSvg(S.c,D.curva42||{}):`<div class="k" style="margin:0">No hay muestras suficientes para calcular la curva de esta sesión.</div>`)) : "";
  const sp=(a.t=="B"||a.t=="C")?box(a.t=="B"?"Velocidad":"Ritmo",S&&S.v&&S.v.length>1?(a.t=="B"?activityChartMarkup("chart-sp-"+a.i)+`<div class="k">km/h · media ${n1(a.v*3.6,1)}</div>`:activityChartMarkup("chart-sp-"+a.i)+`<div class="k">min/km · media ${fP(a.v)} · más arriba = más rápido</div>`):`<div class="k" style="margin:0">Serie no disponible (actualizar_streams.ps1). Media: ${a.t=="B"?n1(a.v*3.6,1)+" km/h":fP(a.v)+" /km"}.</div>`):"";
  return`<div class="row" style="align-items:center;gap:10px;margin-bottom:8px">${obtenerIconoDeporte(a.t,"lg")}<span class="bd" style="color:${TC[a.t]}">${TN[a.t]}</span> ${ins(a)}</div><h1>${esc(a.n)}</h1><div class="k" style="margin:0 0 14px;text-transform:capitalize">${fL(a.f)}</div>
  ${box("Resumen del entrenador",resumen(a))}${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}${hr}
