@@ -288,54 +288,168 @@ def duration_seconds(label):
     amount = sum(nums) / len(nums)
     return int(round(amount * (3600 if re.search(r"\bh\b|hora", str(label), re.I) else 60)))
 
+def workout_description(session, week_kind):
+    """Genera texto estructurado compatible con el editor de intervals.icu."""
+    sport = session.get("deporte")
+    key = session.get("clave")
+    kind = (week_kind or "estandar").lower()
+
+    # Carrera: todas las intensidades se prescriben por frecuencia cardiaca.
+    if sport == "C" and key == "runint":
+        if kind == "carga":
+            blocks = [
+                "Calentamiento\n- 12m Z1 HR",
+                "Intervalos 6x\n- 3m Z4 HR\n- 2m Z1 HR",
+                "Vuelta a la calma\n- 10m Z1 HR",
+            ]
+        elif kind == "descarga":
+            blocks = [
+                "Calentamiento\n- 8m Z1 HR",
+                "Rodaje suave\n- 20m Z2 HR",
+                "Vuelta a la calma\n- 7m Z1 HR",
+            ]
+        else:
+            blocks = [
+                "Calentamiento\n- 12m Z1 HR",
+                "Intervalos 4x\n- 4m Z3 HR\n- 4m Z1 HR",
+                "Vuelta a la calma\n- 10m Z1 HR",
+            ]
+    elif sport == "C":  # Rodaje del jueves
+        if kind == "descarga":
+            blocks = [
+                "Calentamiento\n- 5m Z1 HR",
+                "Rodaje regenerativo\n- 20m Z1 HR",
+                "Vuelta a la calma\n- 5m Z1 HR",
+            ]
+        elif kind == "carga":
+            blocks = [
+                "Calentamiento\n- 8m Z1 HR",
+                "Rodaje aeróbico\n- 30m Z2 HR",
+                "Vuelta a la calma\n- 7m Z1 HR",
+            ]
+        else:
+            blocks = [
+                "Calentamiento\n- 8m Z1 HR",
+                "Rodaje aeróbico\n- 25m Z2 HR",
+                "Vuelta a la calma\n- 7m Z1 HR",
+            ]
+
+    # Ciclismo: zonas de potencia con FTP de referencia de 232 W.
+    elif sport == "B" and key == "bike":
+        weekday = datetime.date.fromisoformat(session["_date"]).weekday()
+        if kind == "carga" and weekday == 4:
+            blocks = [
+                "Calentamiento\n- 10m Z1",
+                "Activación\n- 40m Z2",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+        elif kind == "carga" and weekday == 5:
+            blocks = [
+                "Calentamiento\n- 20m Z1",
+                "Umbral 3x\n- 12m 95% FTP\n- 8m Z2",
+                "Fondo aeróbico\n- 120m Z2",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+        elif kind == "carga":
+            blocks = [
+                "Calentamiento\n- 15m Z1",
+                "Fondo aeróbico\n- 125m Z2",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+        elif kind == "descarga" and weekday == 4:
+            blocks = [
+                "Calentamiento\n- 10m Z1",
+                "Pedaleo fácil\n- 35m Z1",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+        elif kind == "descarga" and weekday == 5:
+            blocks = [
+                "Calentamiento\n- 10m Z1",
+                "Resistencia suave\n- 55m Z2",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+        elif kind == "descarga":
+            blocks = [
+                "Calentamiento\n- 10m Z1",
+                "Pedaleo regenerativo\n- 45m Z1",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+        elif weekday == 4:
+            blocks = [
+                "Calentamiento\n- 10m Z1",
+                "Base aeróbica\n- 45m Z2",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+        elif weekday == 5:
+            blocks = [
+                "Calentamiento\n- 15m Z1",
+                "Fondo aeróbico\n- 105m Z2",
+                "Vuelta a la calma\n- 15m Z1",
+            ]
+        else:
+            blocks = [
+                "Calentamiento\n- 10m Z1",
+                "Fondo aeróbico\n- 85m Z2",
+                "Vuelta a la calma\n- 10m Z1",
+            ]
+    else:
+        raise ValueError(f"Deporte/entrenamiento no admitido para intervals.icu: {sport}/{key}")
+
+    return "\n\n".join(blocks) + "\n\n[AutoPlan]\n"
+
+
 def sync_weekly_plan(plan, today):
-    """Sincroniza solo eventos propios futuros, identificados por marca + external_id."""
-    weeks = plan.get("semanas", [])
-    if not weeks:
-        print("Aviso: no hay semanas para sincronizar en intervals.icu.")
+    """Sincroniza solo Run/Ride de lunes a domingo de la semana actual."""
+    monday = today - datetime.timedelta(days=today.weekday())
+    sunday = monday + datetime.timedelta(days=6)
+    week = next(
+        (w for w in plan.get("semanas", []) if w.get("inicio") == monday.isoformat()),
+        None
+    )
+    if not week:
+        print("Aviso: no se encontró la semana actual en la planificación.")
         return {"created": 0, "updated": 0, "deleted": 0}
-    end_date = max(datetime.date.fromisoformat(w["fin"]) for w in weeks)
-    oldest = today.isoformat()
-    newest = end_date.isoformat()
-    query = urllib.parse.urlencode({"oldest": oldest, "newest": newest, "category": "WORKOUT"})
+
+    # La consulta queda acotada estrictamente a la semana actual.
+    query = urllib.parse.urlencode({
+        "oldest": monday.isoformat(),
+        "newest": sunday.isoformat(),
+        "category": "WORKOUT"
+    })
     existing = api(f"/athlete/{ATHLETE}/events?{query}")
     if not isinstance(existing, list):
         raise RuntimeError("No se pudo consultar el calendario de intervals.icu; no se modificará ningún evento.")
 
     desired = {}
-    for week in weeks:
-        for day, sessions in week.get("dias", {}).items():
-            date = datetime.date.fromisoformat(day)
-            if date < today:
-                continue  # no crear entrenamientos retrospectivos en la semana actual
-            for session in sessions:
-                sport = session.get("deporte")
-                key = session.get("clave", "session")
-                external_id = f"autoplan-{day}-{key}"
-                title = safe_text(session.get("titulo")) or "Entrenamiento planificado"
-                duration = safe_text(session.get("duracion"))
-                intensity = safe_text(session.get("intensidad"))
-                detail = safe_text(session.get("descripcion"))
-                description = "[AutoPlan]\n" + (f"Duración: {duration}\n" if duration else "") + (f"Intensidad: {intensity}\n\n" if intensity else "") + detail
-                desired[external_id] = {
-                    "category": "WORKOUT",
-                    "start_date_local": day + "T00:00:00",
-                    "type": {"G": "WeightTraining", "C": "Run", "B": "Ride"}.get(sport, "Other"),
-                    "name": title,
-                    "description": description,
-                    "external_id": external_id,
-                    **({"moving_time": duration_seconds(duration)} if duration_seconds(duration) else {})
-                }
+    for day, sessions in week.get("dias", {}).items():
+        date = datetime.date.fromisoformat(day)
+        if date < monday or date > sunday or date < today:
+            continue  # no crear sesiones retrospectivas de esta semana
+        for session in sessions:
+            sport = session.get("deporte")
+            if sport not in ("C", "B"):
+                continue  # el gimnasio se conserva exclusivamente en datos.js
+            key = session.get("clave", "session")
+            external_id = f"autoplan-{day}-{key}"
+            title = safe_text(session.get("titulo")) or "Entrenamiento planificado"
+            duration = safe_text(session.get("duracion"))
+            description = workout_description({**session, "_date": day}, week.get("tipo", "estandar"))
+            desired[external_id] = {
+                "category": "WORKOUT",
+                "start_date_local": day + "T00:00:00",
+                "type": "Run" if sport == "C" else "Ride",
+                "name": title,
+                "description": description,
+                "external_id": external_id,
+                **({"moving_time": duration_seconds(duration)} if duration_seconds(duration) else {})
+            }
 
-    # Solo se consideran nuestros eventos si coinciden AMBAS marcas. No se toca
-    # ningún evento manual, ni una actividad realizada, aunque sea del mismo día.
+    # Solo se manipulan eventos WORKOUT con external_id propio y marca [AutoPlan].
     candidates = {}
     for event in existing:
         ext = safe_text(event.get("external_id"))
         if event.get("category") != "WORKOUT" or not ext.startswith("autoplan-") or event.get("id") is None:
             continue
-        # Las respuestas de rango pueden abreviar description. Se recupera el
-        # evento completo antes de decidir si pertenece realmente al script.
         full = api(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}")
         if not isinstance(full, dict):
             raise RuntimeError(f"No se pudo verificar el evento {event['id']}; no se modificará el calendario.")
@@ -346,8 +460,6 @@ def sync_weekly_plan(plan, today):
             continue
         candidates.setdefault(ext, []).append(full)
 
-    # Si un intento anterior dejó duplicados con el mismo external_id, se
-    # conserva uno y se eliminan únicamente las copias marcadas como propias.
     owned = {}
     duplicate_owned = []
     for ext, events in candidates.items():
@@ -371,7 +483,12 @@ def sync_weekly_plan(plan, today):
         else:
             api_request(f"/athlete/{ATHLETE}/events", "POST", payload)
             created += 1
-    print(f"Calendario intervals.icu: {created} creados, {updated} actualizados y {deleted} obsoletos eliminados (solo [AutoPlan]).")
+
+    print(
+        f"Calendario intervals.icu (semana {monday}–{sunday}): "
+        f"{created} creados, {updated} actualizados y {deleted} obsoletos eliminados; "
+        "solo Run/Ride y eventos propios [AutoPlan]."
+    )
     return {"created": created, "updated": updated, "deleted": deleted}
 
 def js_replace_property(source, key, value):
