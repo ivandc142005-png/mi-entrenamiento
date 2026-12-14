@@ -16,16 +16,30 @@ if not KEY:
     raise SystemExit("Falta la variable de entorno INTERVALS_API_KEY.")
 AUTH = "Basic " + base64.b64encode(("API_KEY:" + KEY).encode("ascii")).decode("ascii")
 
-def api(path):
+def api_request(path, method="GET", payload=None):
+    """Llama a la API. Solo reintenta GET: repetir un POST tras un timeout
+    podría crear eventos duplicados si el servidor ya procesó la petición."""
     url = BASE + path
-    req = urllib.request.Request(url, headers={"Authorization": AUTH, "Accept": "application/json", "User-Agent": "training-dashboard-github-actions/1.0"})
-    for attempt in range(4):
+    body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {"Authorization": AUTH, "Accept": "application/json", "User-Agent": "training-dashboard-github-actions/1.0"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    attempts = 4 if method == "GET" else 1
+    for attempt in range(attempts):
         try:
             with urllib.request.urlopen(req, timeout=60) as response:
-                return json.loads(response.read().decode("utf-8"))
+                raw = response.read()
+                if not raw:
+                    return None
+                return json.loads(raw.decode("utf-8"))
         except Exception:
-            if attempt == 3: raise
+            if attempt == attempts - 1:
+                raise
             time.sleep(2 ** attempt)
+
+def api(path):
+    return api_request(path, "GET")
 
 def number(obj, *keys, default=None):
     for key in keys:
@@ -204,35 +218,161 @@ def laps_for(aid, streams):
     return rows
 
 def parse_gym_description(description):
-    """Extrae líneas tipo ejercicio + series de una descripción/notas de Bevel.
-    Formato de salida idéntico al dashboard: {ejercicio: 'kgxreps,kgxreps'}.
+    """Lee el formato por bloques que exporta Bevel en description.
+
+    Cada encabezado identifica un ejercicio y las líneas "Serie N — KG × REPS"
+    se asocian al último encabezado. Devuelve {ejercicio: "kgxreps,..."}.
+    También admite formatos compactos antiguos con dos puntos.
     """
-    found={}
-    if not description: return found
-    text=str(description).replace("\r","\n")
-    # Formas habituales: Press banca: 50x10, 60x8; Press banca - 50 kg x 10.
-    for line in text.splitlines():
-        line=line.strip(" \t-•;")
-        if not line or len(line)>240: continue
-        m=re.match(r"^(.{2,90}?)\s*[:：]\s*(.+)$",line)
-        if not m: continue
-        exercise=m.group(1).strip()
-        tail=m.group(2)
-        # Caso Bevel resumido: "3 x 10 @ 50 kg" (series x reps @ carga).
-        grouped=re.search(r"(\d+)\s*(?:series?\s*)?[x×]\s*(\d+)\s*(?:reps?)?\s*[@·-]\s*(\d+(?:[.,]\d+)?)\s*kg",tail,re.I)
-        vals=[]
-        if grouped:
-            sets,reps,weight=grouped.groups()
-            vals=[f"{float(weight.replace(',', '.')):g}x{int(reps)}"]*min(int(sets),30)
+    found = {}
+    if not description:
+        return found
+    current = None
+    text = str(description).replace("\r\n", "\n").replace("\r", "\n")
+    set_re = re.compile(
+        r"^\s*[•*\-]?\s*Serie\s+\d+\s*[—–-]\s*"
+        r"(\d+(?:[.,]\d+)?)\s*kg\s*[x×]\s*(\d+)\s*$", re.I
+    )
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.lower().startswith("registrado con bevel"):
+            continue
+        mset = set_re.match(line)
+        if mset and current:
+            weight, reps = mset.groups()
+            try:
+                value = float(weight.replace(",", "."))
+                found.setdefault(current, []).append(f"{value:g}x{int(reps)}")
+            except ValueError:
+                pass
+            continue
+
+        # Encabezado Bevel: nombre del ejercicio + implemento, sin dos puntos.
+        # Se excluyen líneas de series, notas y encabezados excesivamente largos.
+        if not re.match(r"^[•*\-]?\s*Serie\s+\d+", line, re.I):
+            compact = re.match(r"^(.{2,90}?)\s*[:：]\s*(.+)$", line)
+            if compact:
+                exercise, tail = compact.groups()
+                pairs = re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:kg)?\s*[x×]\s*(\d+)", tail, re.I)
+                vals = []
+                for weight, reps in pairs:
+                    try: vals.append(f"{float(weight.replace(',', '.')):g}x{int(reps)}")
+                    except ValueError: pass
+                if vals:
+                    found[exercise.strip()] = vals
+                    current = exercise.strip()
+                    continue
+            # Ignora títulos de bloque y frases sueltas sin apariencia de ejercicio.
+            if len(line) <= 120 and not line.startswith("["):
+                current = re.sub(r"\s+", " ", line.rstrip(" .")).strip()
+    return {exercise: ",".join(sets) for exercise, sets in found.items() if sets}
+
+def gym_summary(exercises):
+    """Calcula series, peso máximo y volumen (kg × repeticiones)."""
+    total_volume = 0.0
+    total_sets = 0
+    max_weight = 0.0
+    for encoded in exercises.values():
+        for weight, reps in (pair.split("x", 1) for pair in encoded.split(",") if "x" in pair):
+            w, r = float(weight), int(reps)
+            total_volume += w * r
+            total_sets += 1
+            max_weight = max(max_weight, w)
+    return {"series": total_sets, "pesoMax": round(max_weight, 2), "volumen": round(total_volume, 2)}
+
+def duration_seconds(label):
+    """Estimación central de duraciones expresadas como '60–70 min' o '2–3 h'."""
+    nums = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:[.,]\d+)?", str(label))]
+    if not nums:
+        return None
+    amount = sum(nums) / len(nums)
+    return int(round(amount * (3600 if re.search(r"\bh\b|hora", str(label), re.I) else 60)))
+
+def sync_weekly_plan(plan, today):
+    """Sincroniza solo eventos propios futuros, identificados por marca + external_id."""
+    weeks = plan.get("semanas", [])
+    if not weeks:
+        print("Aviso: no hay semanas para sincronizar en intervals.icu.")
+        return {"created": 0, "updated": 0, "deleted": 0}
+    end_date = max(datetime.date.fromisoformat(w["fin"]) for w in weeks)
+    oldest = today.isoformat()
+    newest = end_date.isoformat()
+    query = urllib.parse.urlencode({"oldest": oldest, "newest": newest, "category": "WORKOUT"})
+    existing = api(f"/athlete/{ATHLETE}/events?{query}")
+    if not isinstance(existing, list):
+        raise RuntimeError("No se pudo consultar el calendario de intervals.icu; no se modificará ningún evento.")
+
+    desired = {}
+    for week in weeks:
+        for day, sessions in week.get("dias", {}).items():
+            date = datetime.date.fromisoformat(day)
+            if date < today:
+                continue  # no crear entrenamientos retrospectivos en la semana actual
+            for session in sessions:
+                sport = session.get("deporte")
+                key = session.get("clave", "session")
+                external_id = f"autoplan-{day}-{key}"
+                title = safe_text(session.get("titulo")) or "Entrenamiento planificado"
+                duration = safe_text(session.get("duracion"))
+                intensity = safe_text(session.get("intensidad"))
+                detail = safe_text(session.get("descripcion"))
+                description = "[AutoPlan]\n" + (f"Duración: {duration}\n" if duration else "") + (f"Intensidad: {intensity}\n\n" if intensity else "") + detail
+                desired[external_id] = {
+                    "category": "WORKOUT",
+                    "start_date_local": day + "T00:00:00",
+                    "type": {"G": "WeightTraining", "C": "Run", "B": "Ride"}.get(sport, "Other"),
+                    "name": title,
+                    "description": description,
+                    "external_id": external_id,
+                    **({"moving_time": duration_seconds(duration)} if duration_seconds(duration) else {})
+                }
+
+    # Solo se consideran nuestros eventos si coinciden AMBAS marcas. No se toca
+    # ningún evento manual, ni una actividad realizada, aunque sea del mismo día.
+    candidates = {}
+    for event in existing:
+        ext = safe_text(event.get("external_id"))
+        if event.get("category") != "WORKOUT" or not ext.startswith("autoplan-") or event.get("id") is None:
+            continue
+        # Las respuestas de rango pueden abreviar description. Se recupera el
+        # evento completo antes de decidir si pertenece realmente al script.
+        full = api(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}")
+        if not isinstance(full, dict):
+            raise RuntimeError(f"No se pudo verificar el evento {event['id']}; no se modificará el calendario.")
+        if "[AutoPlan]" not in safe_text(full.get("description")):
+            continue
+        creator = safe_text(full.get("created_by_id"))
+        if creator and creator != ATHLETE:
+            continue
+        candidates.setdefault(ext, []).append(full)
+
+    # Si un intento anterior dejó duplicados con el mismo external_id, se
+    # conserva uno y se eliminan únicamente las copias marcadas como propias.
+    owned = {}
+    duplicate_owned = []
+    for ext, events in candidates.items():
+        events.sort(key=lambda e: str(e.get("updated") or ""), reverse=True)
+        owned[ext] = events[0]
+        duplicate_owned.extend(events[1:])
+
+    created = updated = deleted = 0
+    for event in duplicate_owned:
+        api_request(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}", "DELETE")
+        deleted += 1
+    for ext, event in owned.items():
+        if ext not in desired:
+            api_request(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}", "DELETE")
+            deleted += 1
+    for ext, payload in desired.items():
+        old = owned.get(ext)
+        if old:
+            api_request(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(old['id']))}", "PUT", payload)
+            updated += 1
         else:
-            # Caso por serie: "50 kg x 10, 55 kg x 8".
-            pairs=re.findall(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*(?:kg)?\s*[x×]\s*(\d+)(?!\w)",tail,re.I)
-            for weight,reps in pairs:
-                w=weight.replace(",",".")
-                try: vals.append(f"{float(w):g}x{int(reps)}")
-                except ValueError: pass
-        if vals: found[exercise]=",".join(vals)
-    return found
+            api_request(f"/athlete/{ATHLETE}/events", "POST", payload)
+            created += 1
+    print(f"Calendario intervals.icu: {created} creados, {updated} actualizados y {deleted} obsoletos eliminados (solo [AutoPlan]).")
+    return {"created": created, "updated": updated, "deleted": deleted}
 
 def js_replace_property(source, key, value):
     # Sustituye una propiedad de nivel superior, respetando strings y anidamiento.
@@ -389,7 +529,7 @@ activities=api(f"/athlete/{ATHLETE}/activities?oldest={oldest.isoformat()}&newes
 if not isinstance(activities,list): raise RuntimeError("La API no devolvió una lista de actividades; datos.js no se modificará.")
 activities=sorted(activities,key=lambda a: safe_text(a.get("start_date_local")),reverse=True)
 
-act_rows=[]; gym={}; notes={}; laps={}; series={}; power_curve={}; stream_count=0
+act_rows=[]; gym={}; gym_sessions={}; gym_meta={}; notes={}; laps={}; series={}; power_curve={}; stream_count=0
 for a in activities:
     f=date_of(a)
     if not f: continue
@@ -409,10 +549,24 @@ for a in activities:
     dec=number(a,"decoupling")
     act_rows.append([f,typ,name,km,seconds,elev,rounded(avg_w),rounded(np),rounded(load),rounded(hr,0),rounded(hmax,0),rounded(rpe),rounded(speed,3),rounded(dec)])
     description=safe_text(a.get("description") or a.get("icu_athlete_notes") or a.get("athlete_notes") or a.get("notes"))
+    # La lista de actividades no siempre incluye description; en gimnasio
+    # consultamos el detalle de actividad como respaldo.
+    if typ == "G" and not description and a.get("id") is not None:
+        try:
+            detail = api(f"/activity/{urllib.parse.quote(str(a['id']))}")
+            if isinstance(detail, dict):
+                description = safe_text(detail.get("description") or detail.get("icu_athlete_notes") or detail.get("athlete_notes") or detail.get("notes"))
+        except Exception as exc:
+            print(f"Aviso: no se pudo leer la descripción de gimnasio {a.get('id')}: {exc}", file=sys.stderr)
     if description: notes[f+"|"+name]=description
     if typ=="G":
         parsed=parse_gym_description(description)
-        if parsed: gym[f]=parsed
+        if parsed:
+            session_key=f+"|"+name
+            gym_sessions[session_key]=parsed
+            gym_meta[session_key]=gym_summary(parsed)
+            # Compatibilidad con el dashboard anterior, que indexaba por fecha.
+            gym.setdefault(f, parsed)
 
 # Streams e intervalos: descargamos las actividades del periodo consultado.
 # Guardamos potencia y curva individual para todas las salidas de ciclismo de
@@ -479,12 +633,18 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
 if not wellness_rows: raise RuntimeError("Wellness no contiene días utilizables; datos.js no se modificará.")
 
 plan_semanal=build_weekly_plan(wellness_rows,now)
+# La sincronización ocurre después de generar ambas semanas. Si falla la API del
+# calendario, el script aborta antes de publicar datos.js para no ocultar el error.
+calendar_sync=sync_weekly_plan(plan_semanal,now)
 
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
-for key,value in (("act",act_rows),("gym",gym),("notas",notes),("bienestar",wellness_rows),("vueltas",laps),("series",series),("curva42",power_curve)):
-    source=js_replace_property(source,key,value)
+for key,value in (("act",act_rows),("gym",gym),("gymSessions",gym_sessions),("gymMeta",gym_meta),("notas",notes),("bienestar",wellness_rows),("vueltas",laps),("series",series),("curva42",power_curve)):
+    if re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:", source):
+        source=js_replace_property(source,key,value)
+    else:
+        source=js_upsert_property(source,key,value)
 source=js_upsert_property(source,"planSemanal",plan_semanal)
 source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
 DATA_FILE.write_text(source,encoding="utf-8")
-print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series, curva de potencia 42 días (Ride/VirtualRide y ciclismo equivalente) y {len(gym)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}.")
+print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series, curva de potencia 42 días y {len(gym_sessions)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}; sincronización de calendario: {calendar_sync}.")

@@ -126,9 +126,9 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 <script>
 // Configuración del repositorio y del workflow de GitHub Actions.
 // Completa estos tres valores antes de publicar la web.
-const GITHUB_USER = "ivandc142005-png";
-const GITHUB_REPO = "mi-entrenamiento";
-const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows/
+const GITHUB_USER = "TU_USUARIO";
+const GITHUB_REPO = "TU_REPOSITORIO";
+const GITHUB_WORKFLOW = "actualizar.yml"; // Nombre del archivo en .github/workflows/
 
 (function configurarActualizacionGitHub(){
   const button = document.getElementById("refreshData");
@@ -270,9 +270,13 @@ const gauge=(p,c,v,l)=>`<div class="gz"><svg viewBox="0 0 64 64"><circle cx="32"
 const ser=s=>s.split(",").map(x=>x.split("x").map(Number)),mxk=s=>Math.max(...ser(s).map(x=>x[0]));
 const fs=s=>{const q=ser(s),r=q.map(x=>x[1]),a=Math.min(...r),b=Math.max(...r);return q.length+"×"+(a==b?a:a+"–"+b)};
 const vol=o=>Object.values(o).reduce((t,s)=>t+ser(s).reduce((u,[k,r])=>u+k*r,0),0),smax=o=>Math.max(...Object.values(o).map(mxk)),nser=o=>Object.values(o).reduce((t,s)=>t+ser(s).length,0);
+const gymKey=a=>a.f+"|"+a.n;
+const gymFor=a=>((D.gymSessions||{})[gymKey(a)]||D.gym[a.f]||null);
+const gymMetaFor=a=>((D.gymMeta||{})[gymKey(a)]||null);
+const gymVolumeFor=a=>{const m=gymMetaFor(a);return m&&m.volumen!=null?m.volumen:(gymFor(a)?vol(gymFor(a)):null)};
 const gnom=d=>(A.find(a=>a.f==d&&a.t=="G")||{}).n;
-const prevGym=a=>{const d=Object.keys(D.gym).sort().reverse().find(x=>x<a.f&&gnom(x)==a.n);return d?D.gym[d]:null};
-const tablaGym=(o,po)=>tabla(["Ejercicio","Series × reps","Detalle (kg × reps)","Máx",...(po?["Sesión anterior"]:[])],Object.entries(o).map(([e,s])=>[e,"<b>"+fs(s)+"</b>",ser(s).map(x=>x[0]+"×"+x[1]).join(" · "),`<b>${mxk(s)} kg</b>`,...(po?[po[e]?mxk(po[e])+" kg "+dl(mxk(s),mxk(po[e]),1,1," kg"):"–"]:[])]));
+const prevGym=a=>{const p=A.filter(x=>x.t=="G"&&x.f<a.f&&x.n==a.n).sort((x,y)=>y.f.localeCompare(x.f))[0];return p?gymFor(p):null};
+const tablaGym=(o,po)=>tabla(["Ejercicio","Series × reps","Detalle (kg × reps)","Máx",...(po?["Sesión anterior"]:[])],Object.entries(o).map(([e,s])=>[esc(e),"<b>"+fs(s)+"</b>",ser(s).map(x=>x[0]+"×"+x[1]).join(" · "),`<b>${mxk(s)} kg</b>`,...(po?[po[e]?mxk(po[e])+" kg "+dl(mxk(s),mxk(po[e]),1,1," kg"):"–"]:[])]));
 
 // ---- motor de decisión: Form/TSB = Fitness 42 d − Fatiga 7 d; umbrales relativos a tu base ----
 const N={gym:"Gimnasio",runint:"Carrera de intensidad",run:"Rodaje de carrera",bike:"Ciclismo",bikelong:"Ciclismo largo"},TY={gym:"G",runint:"C",run:"C",bike:"B",bikelong:"B"};
@@ -423,14 +427,14 @@ function runHtml(){const R=A.filter(a=>a.t=="C"),L=last28(R),v=sum(L,"km")*1000/
  <div class="bento"><div class="card s6"><h2>Ritmo (min/km) · últimas salidas</h2>${pc.length>1?area([{d:pc.map(a=>1000/a.v/60),c:"#a78bfa",fill:1}],"rp",[fF(pc[0].f),fF(pc[pc.length-1].f)],640,170):""}<div class="k">Más bajo = más rápido</div></div>
  ${pbs([["Mayor distancia · "+m.n,n1(m.km,1)+" km · "+fD(m.s),fF(m.f)],["Mejor ritmo ≥ 4 km",fP(mp4.v)+"/km",fF(mp4.f)],["Mejor ritmo 4–8 km",fP(mp.v)+"/km",fF(mp.f)],["FC máxima",fx.hx+" lpm",fF(fx.f)]])}</div>
  <div class="card"><h2>Sesiones · pulsa una para el detalle</h2>${tabla(["Fecha","Sesión","Dist.","Ritmo","FC","Eficiencia","Carga","Intensidad"],rows,R8.map(a=>a.i))}<p class="k">Eficiencia = m/min por lpm (más alto, mejor).</p></div>`}
-function gymHtml(){const G=A.filter(a=>a.t=="G"),L=last28(G),ds=Object.keys(D.gym).sort(),G12=G.slice(0,14);
- const rows=G12.map(a=>{const o=D.gym[a.f];return[fF(a.f),nombreSesion(a),fD(a.s),a.hr,a.rpe??"–",o?nser(o):"–",o?`<b>${smax(o)} kg</b>`:"–",o?n1(vol(o)/1000,1)+" t":"–",ins(a)]});
- const EH={};ds.forEach(d=>Object.entries(D.gym[d]).forEach(([e,s])=>(EH[e]=EH[e]||[]).push([d,mxk(s),fs(s),s])));
+function gymHtml(){const G=A.filter(a=>a.t=="G"),L=last28(G),G12=G.slice(0,14),entries=G.map(a=>({a,o:gymFor(a)})).filter(x=>x.o),ordered=entries.slice().sort((x,y)=>x.a.f.localeCompare(y.a.f));
+ const rows=G12.map(a=>{const o=gymFor(a);return[fF(a.f),nombreSesion(a),fD(a.s),a.hr,a.rpe??"–",o?nser(o):"–",o?`<b>${smax(o)} kg</b>`:"–",o?n1(gymVolumeFor(a)/1000,1)+" t":"–",ins(a)]});
+ const EH={};ordered.forEach(({a,o})=>Object.entries(o).forEach(([e,s])=>(EH[e]=EH[e]||[]).push([a.f,mxk(s),fs(s),s])));
  const ex=Object.entries(EH).sort((a,b)=>b[1].length-a[1].length||b[1][b[1].length-1][1]-a[1][a[1].length-1][1]).map(([e,h])=>{const u=h[h.length-1],d=u[1]-h[0][1],pr=Math.max(...h.map(x=>x[1]));
-  return`<div class="card ex"><h2>${e}</h2><div style="display:flex;justify-content:space-between;align-items:end"><div class="big">${u[1]}<small> kg máx</small></div>${spark(h.map(x=>x[1]),"var(--k)")}</div><div class="k">${u[2]} · ${fF(u[0])} · ${h.length>1?`${d?(d>0?"▲ ":"▼ ")+n1(Math.abs(d),1)+" kg desde "+fF(h[0][0]):"sin cambios desde "+fF(h[0][0])}`:"1 sesión"} · récord ${pr} kg</div><details><summary>Historial</summary>${h.slice().reverse().map(x=>`<div>${fF(x[0])} · <b>${x[2]}</b> · ${ser(x[3]).map(y=>y[0]).join(" / ")} kg · máx ${x[1]} kg</div>`).join("")}</details></div>`}).join("");
- const sinSets=G.filter(a=>!D.gym[a.f]).length;
- return`<div class="bento">${tile(L.length,"Sesiones 28 días")}${tile(n1(sum(L,"s")/3600,1),"Tiempo 28 días","h")}${tile(sum(L,"tl"),"Carga 28 días")}${tile(ds.length?n1(vol(D.gym[ds[ds.length-1]])/1000,1):"–","Volumen última sesión con pesos","t")}</div>
- <div class="card"><h2>Sesiones · pulsa una para ver ejercicios y pesos</h2>${tabla(["Fecha","Sesión","Tiempo","FC","RPE","Series","Peso máx","Volumen","Intensidad"],rows,G12.map(a=>a.i))}${sinSets?`<p class="k">${sinSets} sesiones (desde el 27 de noviembre) no traen ejercicios en intervals.icu: sin descripción ni notas, solo tiempo y pulso del reloj.</p>`:""}</div>
+  return`<div class="card ex"><h2>${esc(e)}</h2><div style="display:flex;justify-content:space-between;align-items:end"><div class="big">${u[1]}<small> kg máx</small></div>${spark(h.map(x=>x[1]),"var(--k)")}</div><div class="k">${u[2]} · ${fF(u[0])} · ${h.length>1?`${d?(d>0?"▲ ":"▼ ")+n1(Math.abs(d),1)+" kg desde "+fF(h[0][0]):"sin cambios desde "+fF(h[0][0])}`:"1 sesión"} · récord ${pr} kg</div><details><summary>Historial</summary>${h.slice().reverse().map(x=>`<div>${fF(x[0])} · <b>${x[2]}</b> · ${ser(x[3]).map(y=>y[0]).join(" / ")} kg · máx ${x[1]} kg</div>`).join("")}</details></div>`}).join("");
+ const sinSets=G.filter(a=>!gymFor(a)).length,latest=entries[0];
+ return`<div class="bento">${tile(L.length,"Sesiones 28 días")}${tile(n1(sum(L,"s")/3600,1),"Tiempo 28 días","h")}${tile(sum(L,"tl"),"Carga 28 días")}${tile(latest?n1(gymVolumeFor(latest.a)/1000,1):"–","Volumen última sesión con pesos","t")}</div>
+ <div class="card"><h2>Sesiones · pulsa una para ver ejercicios y pesos</h2>${tabla(["Fecha","Sesión","Tiempo","FC","RPE","Series","Peso máx","Volumen","Intensidad"],rows,G12.map(a=>a.i))}${sinSets?`<p class="k">${sinSets} sesiones de gimnasio no incluyen ejercicios o series reconocibles en la descripción de intervals.icu.</p>`:""}</div>
  <h2 style="margin:22px 4px 12px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--s)">Progresión de fuerza por ejercicio</h2><div class="exg">${ex}</div>`}
 
 // ---- detalle de sesión ----
@@ -438,23 +442,23 @@ const HRZ=[[0,.85],[.85,.9],[.9,.95],[.95,1],[1,1.1]].map(r=>r.map(x=>x*C.lthr))
 const zn=(v,z)=>Math.max(1,z.findIndex(r=>v<r[1])+1||z.length);
 const zbar=(z,mx,marks)=>`<div class="zb">${z.map((r,i)=>`<i style="flex:${r[1]-r[0]};background:${ZC[i]}">Z${i+1}</i>`).join("")}${marks.map(m=>`<u style="left:${Math.min(m[0]/mx,1)*100}%"><em>${m[1]}</em></u>`).join("")}</div>`;
 const CMP={B:[["NP (W)",x=>x.np,0,1],["Carga",x=>x.tl,0,0],["FC media",x=>x.hr,0,0],["km/h",x=>x.v*3.6,1,1]],C:[["Ritmo (s/km)",x=>1000/x.v,0,-1],["FC media",x=>x.hr,0,0],["Eficiencia",x=>x.v*60/x.hr,2,1],["Carga",x=>x.tl,0,0]],
-G:[["Series",x=>D.gym[x.f]?nser(D.gym[x.f]):null,0,1],["Peso máx (kg)",x=>D.gym[x.f]?smax(D.gym[x.f]):null,1,1],["Volumen (kg)",x=>D.gym[x.f]?vol(D.gym[x.f]):null,0,1],["Carga",x=>x.tl,0,0]],O:[["Carga",x=>x.tl,0,0],["FC media",x=>x.hr,0,0]]};
+G:[["Series",x=>gymFor(x)?nser(gymFor(x)):null,0,1],["Peso máx (kg)",x=>gymFor(x)?smax(gymFor(x)):null,1,1],["Volumen (kg)",x=>gymFor(x)?vol(gymFor(x)):null,0,1],["Carga",x=>x.tl,0,0]],O:[["Carga",x=>x.tl,0,0],["FC media",x=>x.hr,0,0]]};
 function comparar(a){const cs=CMP[a.t],pv=A.filter(x=>x.t==a.t&&x.i>a.i&&(a.t!="G"||x.n==a.n)).slice(0,3);if(!pv.length)return"";
  return`<div class="card"><h2>Frente a sesiones anteriores</h2>${tabla(["Sesión",...cs.map(c=>c[0])],[["<b>Esta</b>",...cs.map(c=>`<b>${n1(c[1](a),c[2])}</b>`)],...pv.map(p=>[fF(p.f),...cs.map(c=>{const v=c[1](p),u=c[1](a);return v==null?"–":n1(v,c[2])+" "+dl(u,v,c[2],c[3])})])])}<p class="k">▲▼ = esta sesión frente a esa.</p></div>`}
-function detalle(a){const o=a.t=="G"?D.gym[a.f]:null,M=(l,v,u="")=>v==null||v===""?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
+function detalle(a){const o=a.t=="G"?gymFor(a):null,M=(l,v,u="")=>v==null||v===""?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
  const nota=D.notas&&D.notas[a.f+"|"+a.n]||(o?"Registrado con Bevel":""),zonas=a.t=="G"?"":`<div class="card"><h2>Zonas de intensidad</h2><div class="k" style="margin:0">Frecuencia cardiaca (LTHR ${C.lthr}) · media en Z${zn(a.hr,HRZ)}, máxima en Z${zn(a.hx,HRZ)}</div>${zbar(HRZ,HRZ[4][1],[[a.hr,a.hr],[a.hx,a.hx]])}${a.pm?`<div class="k" style="margin:0">Potencia (FTP ${C.ftp} W) · media en Z${zn(a.pm,PZ)}, NP en Z${zn(a.np,PZ)}</div>${zbar(PZ,PZ[5][1],[[a.pm,a.pm],[a.np,a.np]])}`:""}<div class="k">Rangos teóricos: el tiempo en cada zona no llega desde intervals.icu.</div></div>`;
  return`<div class="row" style="align-items:center;gap:10px;margin-bottom:8px">${obtenerIconoDeporte(a.t,"lg")}<span class="bd" style="color:${TC[a.t]}">${TN[a.t]}</span> ${ins(a)}</div><h1>${esc(a.n)}</h1><div class="k" style="margin:0 0 14px;text-transform:capitalize">${fL(a.f)}</div>
- <div class="k2">${M("Duración",fD(a.s))}${M("Distancia",a.km?n1(a.km,1):""," km")}${M("Desnivel",a.d||""," m")}${M("Carga",a.tl)}${M("FC media",a.hr," lpm")}${M("FC máx",a.hx," lpm")}${M("Potencia media",a.pm," W")}${M("Potencia normalizada",a.np," W")}${a.np?M("IF",n1(a.np/C.ftp,2))+M("Índice de variab.",n1(a.np/a.pm,2)):""}${a.t=="B"?M("Velocidad",n1(a.v*3.6,1)," km/h"):""}${a.t=="C"?M("Ritmo",fP(a.v)," /km")+M("Eficiencia",n1(a.v*60/a.hr,2)):""}${M("RPE",a.rpe," /10")}${a.dc!=null&&a.s>=3600?M("Desacople",n1(a.dc,1)," %"):""}${o?M("Series",nser(o))+M("Peso máx",smax(o)," kg")+M("Volumen",n1(vol(o)/1000,1)," t"):""}</div>
+ <div class="k2">${M("Duración",fD(a.s))}${M("Distancia",a.km?n1(a.km,1):""," km")}${M("Desnivel",a.d||""," m")}${M("Carga",a.tl)}${M("FC media",a.hr," lpm")}${M("FC máx",a.hx," lpm")}${M("Potencia media",a.pm," W")}${M("Potencia normalizada",a.np," W")}${a.np?M("IF",n1(a.np/C.ftp,2))+M("Índice de variab.",n1(a.np/a.pm,2)):""}${a.t=="B"?M("Velocidad",n1(a.v*3.6,1)," km/h"):""}${a.t=="C"?M("Ritmo",fP(a.v)," /km")+M("Eficiencia",n1(a.v*60/a.hr,2)):""}${M("RPE",a.rpe," /10")}${a.dc!=null&&a.s>=3600?M("Desacople",n1(a.dc,1)," %"):""}${o?M("Series",nser(o))+M("Peso máx",smax(o)," kg")+M("Volumen",n1(gymVolumeFor(a)/1000,1)," t"):""}</div>
  ${zonas}${o?`<div class="card"><h2>Ejercicios, series × reps y pesos</h2>${tablaGym(o,prevGym(a))}</div>`:a.t=="G"?`<div class="card"><h2>Ejercicios y pesos</h2><p class="k" style="margin:0">Esta sesión no trae ejercicios en intervals.icu (sin descripción ni mensajes): solo tiempo y pulso del reloj.</p></div>`:""}
  ${comparar(a)}<div class="card"><h2>Notas originales de intervals.icu</h2><p style="margin:0">${nota?esc(nota):'<span class="k">Sin notas en esta actividad.</span>'}</p></div>`}
 const box=(t,b)=>`<div class="card"><h2>${t}</h2>${b}</div>`,pf=v=>{const p=-v,m=Math.floor(p),s=Math.round((p-m)*60);return m+":"+String(s==60?0:s).padStart(2,"0")};
 const mediaT=a=>{const p=A.filter(x=>x.t==a.t&&x.i>a.i&&x.f>addD(a.f,-42));return{n:p.length,tl:mean(p.map(x=>x.tl)),s:mean(p.map(x=>x.s))}};
 const pct=(v,m)=>m?Math.round((v/m-1)*100):0,sgn=v=>(v>=0?"+":"")+v+" %";
-function resumen(a){const m=mediaT(a),o=a.t=="G"?D.gym[a.f]:null,q=a.hr/C.lthr;let h,t;
+function resumen(a){const m=mediaT(a),o=a.t=="G"?gymFor(a):null,q=a.hr/C.lthr;let h,t;
  if(a.t=="B"&&a.np){const f=a.np/C.ftp;h=f<.75?"Buen estímulo aeróbico en Z2":f<.9?"Trabajo de tempo / sweet spot":f<1.05?"Esfuerzo de umbral":"Sesión por encima del umbral";t=`IF ${n1(f,2)} con NP de ${a.np} W (FTP ${C.ftp} W) y pulso medio de ${a.hr} lpm.`}
  else if(a.t=="B"){h="Salida de base";t=`Pulso medio de ${a.hr} lpm (${Math.round(q*100)} % de tu LTHR); esta salida no tiene potencia.`}
  else if(a.t=="C"){h=q<.85?"Rodaje suave de recuperación":q<.9?"Estímulo aeróbico sólido":q<.95?"Ritmo de tempo":q<1?"Esfuerzo de umbral":"Carrera muy exigente";t=`Ritmo de ${fP(a.v)}/km con ${a.hr} lpm de media (${Math.round(q*100)} % de tu LTHR).`}
- else if(o){h="Fuerza con cargas registradas";t=`${nser(o)} series, ${n1(vol(o)/1000,1)} t de volumen y peso máximo de ${smax(o)} kg.`}
+ else if(o){h="Fuerza con cargas registradas";t=`${nser(o)} series, ${n1(gymVolumeFor(a)/1000,1)} t de volumen y peso máximo de ${smax(o)} kg.`}
  else{h=a.t=="G"?"Sesión de fuerza":"Sesión complementaria";t=`${fD(a.s)} con pulso medio de ${a.hr} lpm${a.rpe?" y RPE "+a.rpe:""}.`}
  const fat=a.tl>=90?"Deja fatiga apreciable: vigila la siguiente sesión dura.":a.tl>=40?"Fatiga moderada, asumible dentro de la semana.":"Coste de fatiga bajo.";
  return`<div style="font-size:20px;font-weight:800;letter-spacing:-.02em;margin-bottom:6px">${h}</div><p style="margin:0">${t} ${fat}</p>${m.n?`<div class="chips"><span class="chip">Carga <b>${a.tl}</b> vs media ${n1(m.tl)} · <b>${sgn(pct(a.tl,m.tl))}</b></span><span class="chip">Duración <b>${fD(a.s)}</b> vs media ${fD(m.s)} · <b>${sgn(pct(a.s,m.s))}</b></span></div>`:`<p class="k">Aún no hay sesiones previas de este tipo para comparar.</p>`}`}
@@ -471,9 +475,9 @@ function lapsBox(a,S){const L=(S&&S.l&&S.l.length?S.l:null)||(D.vueltas&&D.vuelt
  return box("Vueltas e intervalos",tabla(["Vuelta","Duración","Dist.",...defs.map(d=>d[0])],rows).replace("<table>",'<table class="lp">')+`<p class="k">Cada celda: media en negrita y mínimo / máximo debajo${run?" (ritmo: más lento / más rápido; cadencia en pasos por minuto)":""}.</p>`)}
 function curvaSvg(cu,c4){const K=[[5,"5 s"],[60,"1 min"],[300,"5 min"],[1200,"20 min"]],M=Math.max(...K.flatMap(([k])=>[cu[k]||0,c4&&c4[k]||0]))*1.15||1,w=560,h=200,g=w/4;
  return`<svg viewBox="0 0 ${w} ${h}">${K.map(([k,l],i)=>{const x=i*g+g*.14,bw=g*.3,a1=(cu[k]||0)/M*(h-50),a2=(c4&&c4[k]||0)/M*(h-50);return`<rect x="${x}" y="${h-30-a1}" width="${bw}" height="${a1}" rx="5" fill="#38bdf8"/><rect x="${x+bw+4}" y="${h-30-a2}" width="${bw}" height="${a2}" rx="5" fill="#8b93a7" opacity=".55"/><text x="${x+bw/2}" y="${h-34-a1}" text-anchor="middle" class="t">${cu[k]??"–"}</text><text x="${x+bw*1.5+4}" y="${h-34-a2}" text-anchor="middle" class="t">${c4&&c4[k]||"–"}</text><text x="${i*g+g/2}" y="${h-10}" text-anchor="middle" class="t">${l}</text>`}).join("")}</svg><div class="leg"><span><i style="background:#38bdf8"></i>Esta sesión (W)</span><span><i style="background:#8b93a7"></i>Mejor de 42 días (W)</span></div>`}
-function detalle2(a){const S=(D.series||{})[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?D.gym[a.f]:null,xl=["0",Math.round(a.s/60)+" min"],M=(l,v,u="")=>v==null||v===""?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
+function detalle2(a){const S=(D.series||{})[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?gymFor(a):null,xl=["0",Math.round(a.s/60)+" min"],M=(l,v,u="")=>v==null||v===""?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
  const nota=D.notas&&D.notas[a.f+"|"+a.n]||(o?"Registrado con Bevel":""),ok=S&&S.hr&&S.hr.length>1;
- const t4=o?[M("Duración",fD(a.s)),M("Peso máx",smax(o)," kg"),M("Carga",a.tl),M("Volumen",Math.round(vol(o))," kg")]:a.t=="G"?[M("Duración",fD(a.s)),M("FC media",a.hr," lpm"),M("Carga",a.tl),M("RPE",a.rpe??"–","/10")]:[M("Duración",fD(a.s)),M("Distancia",a.km?n1(a.km,1):"–"," km"),M("Carga",a.tl),a.d?M("Desnivel +",a.d," m"):M("FC media",a.hr," lpm")];
+ const t4=o?[M("Duración",fD(a.s)),M("Peso máx",smax(o)," kg"),M("Carga",a.tl),M("Volumen",Math.round(gymVolumeFor(a)??vol(o))," kg")]:a.t=="G"?[M("Duración",fD(a.s)),M("FC media",a.hr," lpm"),M("Carga",a.tl),M("RPE",a.rpe??"–","/10")]:[M("Duración",fD(a.s)),M("Distancia",a.km?n1(a.km,1):"–"," km"),M("Carga",a.tl),a.d?M("Desnivel +",a.d," m"):M("FC media",a.hr," lpm")];
  const mas=[M("FC media",a.hr," lpm"),M("FC máx",a.hx," lpm"),M("Potencia media",a.pm," W"),M("NP",a.np," W"),a.np?M("IF",n1(a.np/C.ftp,2))+M("VI",n1(a.np/a.pm,2)):"",a.t=="B"?M("Velocidad",n1(a.v*3.6,1)," km/h"):"",a.t=="C"?M("Ritmo",fP(a.v)," /km")+M("Eficiencia",n1(a.v*60/a.hr,2)):"",a.t!="G"?M("RPE",a.rpe," /10"):"",a.dc!=null&&a.s>=3600?M("Desacople",n1(a.dc,1)," %"):""].join("");
  const nd=`<div class="k" style="margin:0">Gráfica no disponible: ejecuta actualizar_streams.ps1 para descargar la serie de esta sesión.</div>`;
  const hr=box("Frecuencia cardíaca y zonas",(ok?activityChartMarkup("chart-hr-"+a.i):nd)+`<div class="k" style="margin:10px 0 0">Zonas según tu LTHR (${C.lthr} lpm) · media ${a.hr}, máxima ${a.hx}</div>`+zonas5(a,S));
