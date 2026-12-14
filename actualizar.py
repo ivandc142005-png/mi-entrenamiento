@@ -872,96 +872,103 @@ for activity_index, a in enumerate(activities):
             entry["d"]=entry["dist"]
         series[key]=entry
 
-def clean_json_value(value):
-    """Normaliza valores de wellness para serializarlos sin NaN/Infinity."""
-    if isinstance(value, dict):
-        return {str(k): clean_json_value(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [clean_json_value(v) for v in value]
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    return str(value)
-
-def clamp(value, low=0.0, high=100.0):
-    return max(low, min(high, value))
-
-def numeric_quality(value):
-    """Convierte sleepQuality numérico o textual a 0-100 cuando es posible."""
-    if value is None or value == "": return None
-    try:
-        q=float(value)
-        if not math.isfinite(q): return None
-        if 0 <= q <= 1: q *= 100
-        elif 1 < q <= 10: q *= 10
-        return clamp(q)
-    except (TypeError, ValueError):
-        text_value=str(value).strip().lower()
-        mapping={"poor":25,"bad":25,"malo":25,"baja":25,"fair":50,"regular":50,
-                 "good":75,"bueno":75,"buena":75,"great":90,"excellent":100,
-                 "excelente":100,"muy bueno":90}
-        return mapping.get(text_value)
-
 wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={oldest60.isoformat()}&newest={now.isoformat()}")
 if not isinstance(wellness,list) or not wellness:
     raise RuntimeError("No se pudo descargar wellness; datos.js no se modificará.")
 wellness_rows=[]
 wellness_detail=[]
-wellness_sorted=sorted((d for d in wellness if isinstance(d,dict)),key=lambda x:safe_text(x.get("id")))
-for d in wellness_sorted:
+def first_value(obj, *keys):
+    """Busca alias en wellness y en sus bloques custom anidados, sin inventar valores."""
+    wanted={re.sub(r"[^a-z0-9]", "", str(k).lower()) for k in keys}
+    stack=[obj]; seen=set()
+    while stack:
+        current=stack.pop(0)
+        if isinstance(current,dict):
+            marker=id(current)
+            if marker in seen: continue
+            seen.add(marker)
+            for key,value in current.items():
+                normalized=re.sub(r"[^a-z0-9]", "", str(key).lower())
+                if normalized in wanted and value is not None and value != "": return value
+            for key,value in current.items():
+                if isinstance(value,(dict,list)) and (key in ("custom","customFields","customData","fields","icu_wellness","wellness" ) or isinstance(value,(dict,list))):
+                    stack.append(value)
+        elif isinstance(current,list):
+            for item in current:
+                if isinstance(item,dict):
+                    name=item.get("key") or item.get("name") or item.get("field") or item.get("label")
+                    if name is not None and re.sub(r"[^a-z0-9]", "", str(name).lower()) in wanted:
+                        value=item.get("value")
+                        if value is not None and value != "": return value
+                    stack.append(item)
+    return None
+
+def as_seconds(value, *hour_aliases):
+    """Normaliza duraciones; los alias explícitos en horas se convierten a segundos."""
+    if value is None: return None
+    try:
+        n=float(value)
+        if not math.isfinite(n): return None
+        if any(k in hour_aliases for k in ("hours",)): return n*3600
+        return n
+    except (TypeError,ValueError): return None
+
+for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
+    if not isinstance(d,dict): continue
     day=safe_text(d.get("id"))[:10]
     if not day: continue
     hrv=number(d,"hrvSDNN","hrv")
-    sleep=number(d,"sleepSecs")
+    sleep=number(d,"sleepSecs","sleepDurationSecs")
+    if sleep is None:
+        sh=number(d,"sleepHours","sleepDurationHours")
+        sleep=sh*3600 if sh is not None else None
     sleep_h=round(sleep/3600,2) if sleep is not None else None
-    # La media de referencia usa exclusivamente días anteriores (hasta 30 días).
-    try: day_date=datetime.date.fromisoformat(day)
-    except ValueError: continue
-    prior=[x for x in wellness_sorted if safe_text(x.get("id"))[:10] < day and
-           (day_date-datetime.date.fromisoformat(safe_text(x.get("id"))[:10])).days <= 30]
-    hrv_base=[v for x in prior if (v:=number(x,"hrvSDNN","hrv")) is not None and v>0]
-    rhr_base=[v for x in prior if (v:=number(x,"restingHR")) is not None and v>0]
-    hrv_avg=(sum(hrv_base)/len(hrv_base)) if hrv_base else None
-    rhr_avg=(sum(rhr_base)/len(rhr_base)) if rhr_base else None
-    hrv_score=clamp(75 + ((hrv/hrv_avg-1)*250)) if hrv is not None and hrv_avg else None
-    rhr=number(d,"restingHR")
-    rhr_score=clamp(75 - ((rhr-rhr_avg)*5)) if rhr is not None and rhr_avg is not None else None
-    duration_score=clamp(sleep/28800*100) if sleep is not None and sleep>=0 else None
-    quality_score=numeric_quality(d.get("sleepScore"))
-    if quality_score is None: quality_score=numeric_quality(d.get("sleepQuality"))
-    sleep_parts=[v for v in (duration_score,quality_score) if v is not None]
-    sleep_component=sum(sleep_parts)/len(sleep_parts) if sleep_parts else None
-    weighted=[(hrv_score,.35),(rhr_score,.25),(sleep_component,.40)]
-    available=[(v,w) for v,w in weighted if v is not None]
-    recovery=sum(v*w for v,w in available)/sum(w for _,w in available) if available else None
-    # Conserva campos normalizados y la respuesta original completa para no perder
-    # métricas adicionales que intervals.icu incorpore en el endpoint.
-    efficiency=number(d,"sleepEfficiency")
-    if efficiency is None:
-        awake_for_eff=number(d,"awakeSecs")
-        if sleep is not None and awake_for_eff is not None and sleep+awake_for_eff>0:
-            efficiency=sleep/(sleep+awake_for_eff)*100
-    detail={
-        "date":day,
-        "sleepSecs":rounded(sleep,0),"sleepHours":sleep_h,
-        "sleepScore":rounded(number(d,"sleepScore")),"sleepQuality":clean_json_value(d.get("sleepQuality")),
-        "remSecs":rounded(number(d,"remSecs"),0),"deepSecs":rounded(number(d,"deepSecs"),0),
-        "lightSecs":rounded(number(d,"lightSecs"),0),"awakeSecs":rounded(number(d,"awakeSecs"),0),
-        "sleepStart":clean_json_value(d.get("sleepStart")),"sleepEnd":clean_json_value(d.get("sleepEnd")),
-        "sleepEfficiency":rounded(efficiency),
-        "hrv":rounded(hrv),"restingHR":rounded(rhr,0),"respiration":rounded(number(d,"respiration")),
-        "spO2":rounded(number(d,"spO2")),"vo2max":rounded(number(d,"vo2max")),
-        "ctl":rounded(number(d,"ctl")),"atl":rounded(number(d,"atl")),"tsb":rounded(number(d,"tsb")),
+    # intervals.icu expone algunas métricas de fases como campos personalizados
+    # (p. ej. REMSleep, DeepSleep, LightSleep, AwakeTime, TimeInBedSecs).
+    rem=first_value(d,"remSecs","REMSleep","remSleepSecs","REMSeconds")
+    deep=first_value(d,"deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs")
+    light=first_value(d,"lightSecs","LightSleep","lightSleepSecs","LightSleepSecs")
+    awake=first_value(d,"awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs")
+    in_bed=first_value(d,"timeInBedSecs","TimeInBedSecs","timeInBed")
+    if in_bed is None:
+        bed_hours=first_value(d,"timeInBedHours","TimeInBedHours")
+        if bed_hours is not None:
+            try: in_bed=float(bed_hours)*3600
+            except (TypeError,ValueError): in_bed=None
+    efficiency=first_value(d,"sleepEfficiency","SleepEfficiency")
+    if efficiency is None and sleep is not None and in_bed:
+        try: efficiency=sleep/float(in_bed)
+        except (TypeError,ValueError,ZeroDivisionError): efficiency=None
+    start=first_value(d,"sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime","sleepStartLocal","SleepStartTime","SleepStartLocal","sleep_start_time","sleep start","Bedtime")
+    end=first_value(d,"sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime","sleepEndLocal","SleepEndTime","SleepEndLocal","sleep_end_time","wake_time","WakeTime","sleep end","Wake up")
+    latency=first_value(d,"sleepLatencySecs","sleepLatency","timeToFallAsleepSecs","TimeToFallAsleep")
+    # Copia de fuente completa: no se descartan campos futuros/custom de la API.
+    wellness_detail.append({
+        "date":day,"ctl":rounded(number(d,"ctl")),"atl":rounded(number(d,"atl")),
+        "restingHR":rounded(number(d,"restingHR"),0),"hrv":rounded(hrv),
+        "sleepSecs":rounded(sleep,0),"sleepHours":sleep_h,"sleepScore":rounded(number(d,"sleepScore")),
+        "remSecs":rounded(as_seconds(rem),0),"deepSecs":rounded(as_seconds(deep),0),
+        "lightSecs":rounded(as_seconds(light),0),"awakeSecs":rounded(as_seconds(awake),0),
+        "timeInBedSecs":rounded(as_seconds(in_bed),0),"sleepStart":start,"sleepEnd":end,
+        "sleepEfficiency":rounded(float(efficiency),3) if efficiency is not None else None,
+        "sleepLatencySecs":rounded(as_seconds(latency),0),"respiration":rounded(number(d,"respiration"),1),
+        "spO2":rounded(number(d,"spO2"),1),"vo2max":rounded(number(d,"vo2max")),
         "steps":number(d,"steps"),"weight":rounded(number(d,"weight")),
-        "hrvBaseline30d":rounded(hrv_avg),"restingHRBaseline30d":rounded(rhr_avg),
-        "recoveryScore":rounded(recovery,0),
-        "recoveryComponents":{"hrv":rounded(hrv_score,1),"restingHR":rounded(rhr_score,1),"sleep":rounded(sleep_component,1)},
-        "source":clean_json_value(d)
-    }
-    wellness_detail.append(detail)
-    wellness_rows.append([day,rounded(number(d,"ctl")),rounded(number(d,"atl")),rounded(rhr,0),rounded(hrv),sleep_h,rounded(number(d,"sleepScore")),rounded(number(d,"vo2max")),number(d,"steps"),rounded(number(d,"weight"))])
+        "recoveryScore":rounded(number(d,"readiness","recoveryScore")),
+        "source":d
+    })
+    wellness_rows.append([day,rounded(number(d,"ctl")),rounded(number(d,"atl")),rounded(number(d,"restingHR"),0),rounded(hrv),sleep_h,rounded(number(d,"sleepScore")),rounded(number(d,"vo2max")),number(d,"steps"),rounded(number(d,"weight"))])
 if not wellness_rows: raise RuntimeError("Wellness no contiene días utilizables; datos.js no se modificará.")
+# Balance acumulado móvil: suma de (sueño real - objetivo de 8 h) en los últimos 14 días.
+by_day={row["date"]:row for row in wellness_detail}
+for row in wellness_detail:
+    day=datetime.date.fromisoformat(row["date"])
+    balance=0.0; samples=0
+    for offset in range(13,-1,-1):
+        item=by_day.get((day-datetime.timedelta(days=offset)).isoformat())
+        if item and item.get("sleepSecs") is not None:
+            balance += float(item["sleepSecs"])-8*3600; samples += 1
+    row["sleepBalanceSecs"]=rounded(balance,0) if samples else None
 
 plan_semanal=build_weekly_plan(wellness_rows,now)
 # La sincronización ocurre después de generar ambas semanas. Si falla la API del
@@ -980,4 +987,4 @@ for key,value in (("act",act_rows),("planes",plan_catalog),("planRealizado",plan
 source=js_upsert_property(source,"planSemanal",plan_semanal)
 source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
 DATA_FILE.write_text(source,encoding="utf-8")
-print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series, curva de potencia 42 días y {len(gym_sessions)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}; sincronización de calendario: {calendar_sync}.")
+print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {sum(1 for x in wellness_detail if x.get("remSecs") is not None or x.get("deepSecs") is not None)} días con fases de sueño, {stream_count} streams, {len(series)} series, curva de potencia 42 días y {len(gym_sessions)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}; sincronización de calendario: {calendar_sync}.")
