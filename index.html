@@ -11,6 +11,19 @@ body{margin:0;background:var(--bg);color:var(--t);font:15px/1.5 -apple-system,Bl
 h1{font-size:34px;letter-spacing:-.035em;margin:0;font-weight:800}
 .sub{color:var(--s);margin:2px 0 20px;text-transform:capitalize;font-weight:500}
 #th{border:1px solid var(--bd);background:var(--c);color:var(--t);width:40px;height:40px;border-radius:50%;font-size:17px;cursor:pointer}
+.top-actions{display:flex;align-items:center;gap:10px;flex:none}
+.refresh-group{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+.refresh-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 13px;border:1px solid var(--bd);border-radius:14px;background:var(--c);color:var(--t);font:inherit;font-size:13px;font-weight:650;cursor:pointer;box-shadow:0 3px 12px #0000000a;transition:background .18s,border-color .18s,transform .18s}
+.refresh-btn:hover{background:var(--c2);border-color:color-mix(in srgb,var(--b) 45%,var(--bd))}
+.refresh-btn:active{transform:scale(.97)}
+.refresh-btn:disabled{opacity:.7;cursor:wait}
+.refresh-icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.refresh-btn.loading .refresh-icon{animation:refresh-spin .9s linear infinite}
+.token-link{border:0;background:transparent;color:var(--s);font:inherit;font-size:10px;padding:2px 5px;cursor:pointer}
+.token-link:hover{color:var(--b);text-decoration:underline}
+@keyframes refresh-spin{to{transform:rotate(360deg)}}
+@media(max-width:520px){.top-actions{gap:7px}.refresh-btn{padding:0 10px;font-size:12px;gap:6px}.refresh-icon{width:16px;height:16px}}
+
 nav{display:flex;background:var(--c);border:1px solid var(--bd);border-radius:14px;padding:4px;margin-bottom:20px;gap:3px;overflow-x:auto}
 nav button{flex:1;border:0;background:none;color:var(--s);font:inherit;font-weight:600;padding:9px 16px;border-radius:11px;cursor:pointer;white-space:nowrap}
 nav button.on{background:var(--c2);color:var(--t)}
@@ -91,7 +104,19 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 }
 @media(max-width:380px){.k2{grid-template-columns:minmax(0,1fr)!important}.zr{grid-template-columns:26px minmax(0,1fr) 92px;gap:6px}.zr span{font-size:11px}}
 </style></head><body><div class="w">
-<div class="top"><div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div><button id="th" aria-label="Cambiar tema">◐</button></div><div id="aviso"></div>
+<div class="top">
+<div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div>
+<div class="top-actions">
+  <div class="refresh-group">
+    <button id="refreshData" class="refresh-btn" type="button" aria-label="Actualizar datos">
+      <svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17.4 6.4L20 12M4 12l2.6 5.6A7 7 0 0 0 18.4 15"/></svg>
+      <span id="refreshLabel">Actualizar datos</span>
+    </button>
+    <button id="tokenSettings" class="token-link" type="button">Token</button>
+  </div>
+  <button id="th" aria-label="Cambiar tema">◐</button>
+</div>
+</div><div id="aviso"></div>
 <nav id="nav"><button data-t="hoy" class="on">Hoy y plan</button><button data-t="bici">Ciclismo</button><button data-t="run">Carrera</button><button data-t="gym">Gimnasio</button></nav>
 <section id="hoy" class="on"></section><section id="bici"></section><section id="run"></section><section id="gym"></section>
 <p class="k" id="pie"></p></div>
@@ -99,6 +124,100 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="datos.js"></script>
 <script>
+// Configuración del repositorio y del workflow de GitHub Actions.
+// Completa estos tres valores antes de publicar la web.
+const GITHUB_USER = "ivandc142005-png";
+const GITHUB_REPO = "mi-entrenamiento";
+const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows/
+
+(function configurarActualizacionGitHub(){
+  const button = document.getElementById("refreshData");
+  const label = document.getElementById("refreshLabel");
+  const tokenButton = document.getElementById("tokenSettings");
+  const tokenKey = "gh_token";
+  let busy = false;
+
+  const readToken = () => {
+    try { return localStorage.getItem(tokenKey) || ""; }
+    catch (e) { alert("Este navegador no permite guardar el token. Revisa sus ajustes de privacidad."); return ""; }
+  };
+  const saveToken = value => {
+    try {
+      if (value) localStorage.setItem(tokenKey, value);
+      else localStorage.removeItem(tokenKey);
+      return true;
+    } catch (e) { alert("No se pudo guardar el token en este dispositivo."); return false; }
+  };
+
+  tokenButton.addEventListener("click", () => {
+    if (busy) return;
+    const current = readToken();
+    const answer = prompt(current
+      ? "Introduce un nuevo token de GitHub. Déjalo vacío para borrar el token guardado."
+      : "Pega tu token personal de GitHub (se guardará solo en este navegador).", "");
+    if (answer === null) return;
+    const value = answer.trim();
+    if (!value) {
+      if (current) { saveToken(""); alert("Token eliminado de este navegador."); }
+      return;
+    }
+    if (saveToken(value)) alert("Token guardado en este navegador.");
+  });
+
+  button.addEventListener("click", async () => {
+    if (busy) return;
+    if (!GITHUB_USER || GITHUB_USER === "TU_USUARIO" || !GITHUB_REPO || GITHUB_REPO === "TU_REPOSITORIO" || !GITHUB_WORKFLOW) {
+      alert("Configura GITHUB_USER, GITHUB_REPO y GITHUB_WORKFLOW al principio del script antes de usar esta función.");
+      return;
+    }
+    let token = readToken();
+    if (!token) {
+      const entered = prompt("Introduce tu token personal de GitHub. Se guardará en localStorage de este dispositivo.");
+      if (entered === null) return;
+      token = entered.trim();
+      if (!token || !saveToken(token)) return;
+    }
+
+    busy = true;
+    button.disabled = true;
+    button.classList.add("loading");
+    label.textContent = "Lanzando actualización…";
+    try {
+      // Endpoint oficial workflow_dispatch; la respuesta 204 solo confirma la aceptación.
+      const endpoint = `https://api.github.com/repos/${encodeURIComponent(GITHUB_USER)}/${encodeURIComponent(GITHUB_REPO)}/actions/workflows/${encodeURIComponent(GITHUB_WORKFLOW)}/dispatches`;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Accept": "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ ref: "main" })
+      });
+      if (!response.ok) {
+        let detail = "";
+        try { const data = await response.json(); detail = data.message || ""; } catch (_) {}
+        if (response.status === 401 || response.status === 403)
+          throw new Error("GitHub ha rechazado el token o no tiene permisos para ejecutar Actions. Comprueba el token y su permiso Actions: Read and write.");
+        if (response.status === 404)
+          throw new Error("No se encuentra el repositorio o el workflow. Comprueba usuario, repositorio y nombre del archivo YAML.");
+        throw new Error(`GitHub respondió ${response.status}${detail ? ": " + detail : "."}`);
+      }
+      label.textContent = "Actualizando…";
+      await new Promise(resolve => setTimeout(resolve, 27000));
+      label.textContent = "Recargando…";
+      window.location.reload();
+    } catch (error) {
+      console.error("Error al lanzar GitHub Actions:", error);
+      alert(error.message || "No se pudo lanzar la actualización.");
+      busy = false;
+      button.disabled = false;
+      button.classList.remove("loading");
+      label.textContent = "Actualizar datos";
+    }
+  });
+})();
 document.getElementById("nav").onclick=e=>{const t=e.target.dataset.t;if(!t)return;document.querySelectorAll("nav button,section").forEach(x=>x.classList.remove("on"));e.target.classList.add("on");document.getElementById(t).classList.add("on")};
 (function(){let t="dark";try{t=localStorage.getItem("tema")||"dark"}catch(e){}document.documentElement.dataset.theme=t;document.getElementById("th").onclick=()=>{t=t=="dark"?"light":"dark";document.documentElement.dataset.theme=t;try{localStorage.setItem("tema",t)}catch(e){}}})();
 if(!window.DATOS){document.getElementById("aviso").innerHTML='<div class="warn">No se pudo cargar datos.js: debe estar en la misma carpeta que dashboard.html y no contener errores de sintaxis.</div>';throw new Error("datos.js no cargado")}
