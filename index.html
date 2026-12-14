@@ -45,7 +45,7 @@ svg{width:100%;height:auto;display:block}.t{fill:var(--s);font-size:11px}.g{stro
 .day{background:var(--c2);border-radius:20px;padding:12px;min-height:150px;font-size:12px;color:var(--s);border:1px solid transparent;display:flex;flex-direction:column;gap:5px}
 .day.hoy{border-color:var(--b);box-shadow:0 0 0 3px color-mix(in srgb,var(--b) 18%,transparent)}.day.fut{opacity:.88}
 .day .h{display:flex;justify-content:space-between;align-items:center;color:var(--t);font-weight:700;font-size:13px;text-transform:capitalize}
-.day .ln{color:var(--t);font-weight:600;line-height:1.3}.day .ln em{display:block;font-style:normal;color:var(--s);font-weight:500}
+.day .ln{color:var(--t);font-weight:600;line-height:1.3}.day .ln em{display:block;font-style:normal;color:var(--s);font-weight:500}.plan-summary{margin:0 0 14px;padding:14px 16px;border:1px solid var(--bd);background:var(--c);border-radius:16px}.plan-summary .reason{color:var(--s);font-size:13px;margin-top:7px}.plan-session{display:grid;gap:3px;padding:7px 0;border-top:1px solid var(--l)}.plan-session:first-child{border-top:0}.plan-session .meta{font-size:11px;color:var(--s)}.plan-session .desc{font-size:11px;color:var(--s);line-height:1.35}.day .plan-session{padding:5px 0}.day .plan-session b{color:var(--t);font-size:11px;line-height:1.25}.day .plan-session .meta{font-size:10px}.day .plan-session .desc{font-size:10px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.week-kind{display:inline-block;padding:3px 9px;border-radius:99px;background:var(--c2);font-size:11px;font-weight:800;color:var(--t)}
 .ck{width:18px;height:18px;border-radius:50%;background:var(--g);color:#04130c;font-size:11px;display:grid;place-items:center;font-weight:800}
 .tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:10px;font-weight:700;color:var(--vc);background:color-mix(in srgb,var(--vc) 16%,transparent);width:max-content}
 .act{display:flex;align-items:center;gap:6px;width:100%;border:0;background:var(--c);color:var(--t);border-radius:11px;padding:6px 8px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;text-align:left}.act:hover{box-shadow:0 0 0 1.5px var(--b)}
@@ -110,6 +110,14 @@ const mean=a=>a.reduce((x,y)=>x+y,0)/(a.length||1),sd=a=>{const m=mean(a);return
 const HOY=iso(new Date()),esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const W=D.bienestar.map(r=>({f:r[0],ctl:r[1],atl:r[2],rhr:r[3],hrv:r[4],sue:r[5],sc:r[6],vo2:r[7],pasos:r[8],peso:r[9]})).sort((a,b)=>a.f<b.f?-1:1);
 const A=D.act.map((r,i)=>({i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],v:r[12],dc:r[13]}));
+const PLAN=D.planSemanal||{semanas:[]};
+const semanaPlan=f=>(PLAN.semanas||[]).find(w=>w.inicio===mon(f))||null;
+const planDia=f=>{const w=semanaPlan(f);return w&&w.dias?w.dias[f]||[]:[]};
+const etiquetaPlan=f=>(semanaPlan(f)||{}).etiqueta||"";
+const colorPlan=f=>{const t=(semanaPlan(f)||{}).tipo;return t==="carga"?"var(--g)":t==="descarga"?"var(--r)":"var(--o)"};
+const sesionPlanHtml=(items,compact=false)=>items.map(x=>`<div class="plan-session"><div><b>${obtenerIconoDeporte(x.deporte,"sm")} ${esc(x.titulo)}</b></div><div class="meta">${esc(x.duracion)} · ${esc(x.intensidad)}</div><div class="desc">${esc(x.descripcion)}</div></div>`).join("");
+const planDiaCard=f=>{const w=semanaPlan(f),items=planDia(f);if(!w||!items.length)return"";return`<div class="plan-summary"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="week-kind" style="color:${colorPlan(f)}">${esc(w.etiqueta)}${w.provisional?" · provisional":""}</span><span class="k" style="margin:0">${esc(w.inicio)} – ${esc(w.fin)}</span></div>${sesionPlanHtml(items)}<div class="reason">${esc(w.motivo)}</div></div>`};
+
 const TC={B:"var(--b)",C:"var(--p)",G:"var(--k)",O:"var(--s)"},TN={B:"Ciclismo",C:"Carrera",G:"Gimnasio",O:"Otro"};
 function obtenerIconoDeporte(tipo,tamano="sm"){
  const raw=String(tipo??"").toLowerCase();
@@ -199,6 +207,8 @@ function wellCards(f){const w=W.find(x=>x.f==f);
  <div class="card s4"><h2>Recuperación y estado</h2><div class="k2" style="grid-template-columns:repeat(2,1fr)">${Mt("VFC (SDNN)",w.hrv," ms")}${Mt("Pulso en reposo",w.rhr," lpm")}${vo?Mt("VO2 máx. est.",n1(vo.vo2,1)," ml/kg/min"+(vo.f<f?" · "+fF(vo.f):"")):""}${Mt("Pasos",w.pasos!=null?w.pasos.toLocaleString("es-ES"):null)}${pe?Mt("Peso",n1(pe.peso,1)," kg"+(pe.f<f?" · "+fF(pe.f):"")):""}</div>${w.hrv==null&&w.rhr==null?'<p class="k">VFC y pulso en reposo aún sin sincronizar.</p>':""}</div>
  <div class="card s4"><h2>Carga y forma</h2><div class="k2" style="grid-template-columns:repeat(3,1fr)">${Mt("Fitness",n1(w.ctl))}${Mt("Fatiga",n1(w.atl))}${Mt("Form",n1(tsb))}</div>${pbar(50+z*22,z>-.5?"var(--g)":z>-1.5?"var(--o)":"var(--r)")}<div class="k">Form frente a tu rango: ${sg(z)}${f>=HOY?" · incluye la carga planificada":""}</div></div>`}
 function heroDia(f){if(f==HOY)return hero();
+ const planned=planDia(f),pw=semanaPlan(f);
+ if(f>HOY&&planned.length&&pw)return`<div class="card hero"><span class="week-kind" style="color:${colorPlan(f)}">${esc(pw.etiqueta)}${pw.provisional?" · provisional":""}</span><h3 style="font-size:25px;margin-top:12px">${fL(f)}</h3>${sesionPlanHtml(planned)}<div class="reason">${esc(pw.motivo)}</div></div>`;
  const r=decideSafe(f),s=sesion(f),pl=s.k.map(k=>nom(s,k)).join(" + "),fut=f>HOY;
  if(!r)return`<div class="card hero"><h2>${fut?"Previsión":"Qué tocaba"}</h2><div class="plan">${fL(f)} · plan: ${pl}</div><p class="k" style="margin:10px 0 0">No hay VFC, pulso en reposo ni sueño registrados antes de esta fecha, así que no se puede calcular la recomendación.</p></div>`;
  const{e,n}=r,col=COL[n-1];
@@ -212,17 +222,19 @@ function diaInner(f){const hh=A.filter(a=>a.f==f);
 const pintaDia=()=>{$("#dia").innerHTML=diaInner(DS);$("#semc").innerHTML=semanaInner()};
 const selDia=f=>{DS=cl(f);SO=Math.round((dt(mon(DS))-dt(mon(HOY)))/6048e5);pintaDia()};
 const semanaInner=()=>{const m0=addD(mon(HOY),SO*7),fin=addD(m0,6),as=A.filter(a=>a.f>=m0&&a.f<=fin),ps=A.filter(a=>a.f>=addD(m0,-7)&&a.f<m0),tl=sum(as,"tl"),ptl=sum(ps,"tl"),bt=t=>sum(as.filter(a=>a.t==t),"tl");
- return`<h2>Semana · los ajustes se recalculan con tu fatiga · pulsa una sesión</h2>
+ const pw=semanaPlan(m0),pm=pw&&pw.metricas;
+ return`<h2>Planificación semanal · pulsa un día para ver el detalle</h2>
  <div class="wk"><button class="wb" data-w="-1" ${SO<=MINO?"disabled":""}>← Semana anterior</button><button class="wb" data-w="0" ${SO==0?"disabled":""}>Semana actual</button><button class="wb" data-w="1" ${SO>=1?"disabled":""}>Semana siguiente →</button><b style="margin-left:auto">${fF(m0)} – ${fF(fin)}</b></div>
- ${as.length?`<div class="chips" style="margin:0 0 14px"><span class="chip">Carga total <b>${tl}</b> ${ps.length?dl(tl,ptl,0,0):""}</span><span class="chip">Horas <b>${n1(sum(as,"s")/3600,1)} h</b></span><span class="chip">Sesiones <b>${as.length}</b></span>${["B","C","G","O"].filter(t=>bt(t)).map(t=>`<span class="chip"><i class="dot" style="background:${TC[t]}"></i> ${TN[t]} <b>${bt(t)}</b></span>`).join("")}</div>`:`<p class="k" style="margin:0 0 14px">${SO>0?"Semana por venir: previsión según tu fatiga actual.":"Sin sesiones registradas."}</p>`}
+ ${pw?`<div class="plan-summary"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="week-kind" style="color:${colorPlan(m0)}">${esc(pw.etiqueta)}${pw.provisional?" · provisional":""}</span><span class="k" style="margin:0">Generada ${esc(PLAN.generado||"")}</span></div><div class="chips"><span class="chip">Form <b>${pm&&pm.form!=null?n1(pm.form):"–"}</b></span><span class="chip">VFC media 7 d <b>${pm&&pm.hrv7!=null?n1(pm.hrv7,1)+" ms":"–"}</b>${pm&&pm.hrvChangePct!=null?` (${n1(pm.hrvChangePct,1)} % vs previa)`:""}</span><span class="chip">Sueño medio 7 d <b>${pm&&pm.sleep7!=null?n1(pm.sleep7,1)+" h":"–"}</b></span></div><div class="reason">${esc(pw.motivo)}</div></div>`:"<div class='warn'>No hay planificación semanal en datos.js. Ejecuta actualizar.py para generarla.</div>"}
+ ${as.length?`<div class="chips" style="margin:0 0 14px"><span class="chip">Carga realizada <b>${tl}</b> ${ps.length?dl(tl,ptl,0,0):""}</span><span class="chip">Horas <b>${n1(sum(as,"s")/3600,1)} h</b></span><span class="chip">Sesiones <b>${as.length}</b></span>${["B","C","G","O"].filter(t=>bt(t)).map(t=>`<span class="chip"><i class="dot" style="background:${TC[t]}"></i> ${TN[t]} <b>${bt(t)}</b></span>`).join("")}</div>`:`<p class="k" style="margin:0 0 14px">${SO>0?"Semana siguiente: planificación provisional según la última recuperación disponible.":"Aún no hay sesiones registradas esta semana."}</p>`}
  <div class="week">${[0,1,2,3,4,5,6].map(i=>dayCard(addD(m0,i))).join("")}</div>`};
 document.addEventListener("click",e=>{const b=e.target.closest("[data-w]");if(b&&!b.disabled){const o=SO;SO=b.dataset.w=="0"?0:Math.max(MINO,Math.min(1,SO+Number(b.dataset.w)));DS=b.dataset.w=="0"?HOY:cl(addD(DS,(SO-o)*7));pintaDia();return}
  const dd=e.target.closest("[data-d]");if(dd&&!dd.disabled){selDia(dd.dataset.d=="0"?HOY:addD(DS,Number(dd.dataset.d)));return}
  const dy=e.target.closest("[data-dia]");if(dy&&!e.target.closest("[data-a]"))selDia(dy.dataset.dia)});
-function dayCard(f){const p=sesion(f),hh=A.filter(a=>a.f==f),need=[...new Set(p.k.map(x=>TY[x]))],ok=need.every(t=>hh.some(a=>a.t==t)),fut=f>=HOY&&!ok,r=fut?decide(f):null,vc=r?COL[r.n-1]:"var(--s)";
+function dayCard(f){const p=sesion(f),hh=A.filter(a=>a.f==f),planned=f>=HOY?planDia(f):[],pw=semanaPlan(f),need=planned.length?[...new Set(planned.map(x=>x.deporte))]:[...new Set(p.k.map(x=>TY[x]))],ok=need.length>0&&need.every(t=>hh.some(a=>a.t==t)),fut=f>=HOY&&!ok,r=fut&&!planned.length?decide(f):null,vc=planned.length?colorPlan(f):r?COL[r.n-1]:"var(--s)";
+ const contents=planned.length?sesionPlanHtml(planned,true):ok?"":`<div class="ln">${p.k.map(k=>`<span class="session-name">${obtenerIconoDeporte(TY[k],"sm")}<span>${r?(r.n==1?nom(p,k):`<s style="opacity:.5">${nom(p,k)}</s><em style="color:${vc}">→ ${adj(p,k,r.n)}</em>`):nom(p,k)}</span></span>`).join("<br>")}</div>`;
  return`<div class="day ${f==HOY?"hoy":""} ${f>HOY?"fut":""} ${f==DS?"sel":""}" data-dia="${f}" style="--vc:${vc}"><div class="h"><span>${dt(f).toLocaleDateString("es-ES",{weekday:"short",day:"numeric"})}</span>${ok?'<span class="ck">✓</span>':""}</div>
- ${ok?"":`<div class="ln">${p.k.map(k=>`<span class="session-name">${obtenerIconoDeporte(TY[k],"sm")}<span>${r?(r.n==1?nom(p,k):`<s style="opacity:.5">${nom(p,k)}</s><em style="color:${vc}">→ ${adj(p,k,r.n)}</em>`):nom(p,k)}</span></span>`).join("<br>")}</div>`}
- ${r?`<span class="tag">${ETQ[r.n-1]}${f>HOY?" · previsión":""}</span>`:""}${!ok&&f<HOY&&!hh.length?'<span class="k" style="margin:0">Sin registrar</span>':""}
+ ${contents}${planned.length?`<span class="tag" style="color:${vc}">${esc(pw.etiqueta)}${pw.provisional?" · prev.":""}</span>`:r?`<span class="tag">${ETQ[r.n-1]}${f>HOY?" · previsión":""}</span>`:""}${!ok&&f<HOY&&!hh.length?'<span class="k" style="margin:0">Sin registrar</span>':""}
  ${hh.map(a=>`<button class="act" data-a="${a.i}">${iconoActividad(a)}<span>${a.tl}</span></button>`).join("")}</div>`}
 
 // ---- gráficos ----

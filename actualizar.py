@@ -258,6 +258,130 @@ def js_replace_property(source, key, value):
                 return source[:i]+json.dumps(value,ensure_ascii=False,separators=(",",":"))+source[j+1:]
     raise ValueError(f"No se pudo delimitar la propiedad {key}")
 
+
+def js_upsert_property(source, key, value):
+    """Sustituye una propiedad de primer nivel o la añade al objeto DATOS."""
+    if re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:", source):
+        return js_replace_property(source, key, value)
+    root=re.search(r"window\.DATOS\s*=\s*\{", source)
+    if not root:
+        raise ValueError("No encuentro el objeto window.DATOS en datos.js")
+    start=root.end()-1
+    stack=[]; in_str=False; quote=''; escape=False; end=None
+    for j in range(start,len(source)):
+        c=source[j]
+        if in_str:
+            if escape: escape=False
+            elif c=='\\': escape=True
+            elif c==quote: in_str=False
+            continue
+        if c in ('\"', "'", '`'):
+            in_str=True; quote=c; continue
+        if c in "[{": stack.append(c)
+        elif c in "]}":
+            if stack: stack.pop()
+            if not stack:
+                end=j; break
+    if end is None:
+        raise ValueError("No se pudo localizar el cierre de window.DATOS")
+    payload=json.dumps(value,ensure_ascii=False,separators=(",",":"))
+    prefix=source[:end].rstrip()
+    comma="" if prefix.endswith("{") else ","
+    return prefix+comma+"\n"+key+":"+payload+"\n"+source[end:]
+
+def mean_or_none(values):
+    vals=[float(v) for v in values if v is not None and math.isfinite(float(v))]
+    return round(sum(vals)/len(vals),2) if vals else None
+
+def weekly_sessions(kind, ftp=None):
+    """Plantillas de sesiones para la estructura semanal solicitada."""
+    if kind == "carga":
+        gym={"titulo":"Gimnasio · progresión","duracion":"60–70 min","intensidad":"RPE 7–8/10","descripcion":"Trabajo de fuerza con progresión moderada en los básicos. Mantén 1–3 repeticiones en recámara; no busques el fallo."}
+        tue={"titulo":"Carrera de intensidad","duracion":"55–65 min","intensidad":"6 × 3 min en Z4, recuperación 2 min","descripcion":"Calienta 15 min, completa las repeticiones a ritmo controlado de umbral y termina con 10 min suaves."}
+        thu={"titulo":"Rodaje Z2 alegre","duracion":"40–50 min","intensidad":"Z2 continua","descripcion":"Rodaje aeróbico vivo pero conversacional; sin convertirlo en tempo."}
+        fri={"titulo":"Ciclismo · activación","duracion":"60–75 min","intensidad":"Z1–Z2","descripcion":"Salida fácil para abrir el bloque de tres días y llegar con piernas al sábado."}
+        sat={"titulo":"Ciclismo largo · intervalos FTP","duracion":"3–3,5 h","intensidad":"3 × 12 min al 90–100 % FTP","descripcion":"Fondo con calentamiento amplio, intervalos sostenidos cerca del umbral y resto en Z2. No fuerces si la respuesta no acompaña."}
+        sun={"titulo":"Ciclismo · fondo Z2","duracion":"2–3 h","intensidad":"Z2 estable","descripcion":"Acumula resistencia aeróbica sin intervalos; ritmo constante y buena alimentación."}
+    elif kind == "descarga":
+        gym={"titulo":"Gimnasio ligero","duracion":"35–45 min","intensidad":"RPE 5–6/10 · −40–50 % de volumen","descripcion":"Reduce cargas y series, deja al menos 4 repeticiones en recámara y evita el fallo muscular."}
+        tue={"titulo":"Carrera suave (sustituye series)","duracion":"30–40 min","intensidad":"Z1–Z2","descripcion":"Rodaje fácil y uniforme. Sin series, cambios de ritmo ni final progresivo."}
+        thu={"titulo":"Rodaje regenerativo","duracion":"25–35 min","intensidad":"Z1–Z2 baja","descripcion":"Muy cómodo; si persiste la fatiga, cambia por paseo o descanso."}
+        fri={"titulo":"Ciclismo corto","duracion":"45–60 min","intensidad":"Z1","descripcion":"Pedaleo fácil, sin intervalos ni esfuerzos intensos."}
+        sat={"titulo":"Ciclismo corto","duracion":"60–90 min","intensidad":"Z1–Z2 baja","descripcion":"Salida corta y cómoda, sin trabajo de ritmo ni FTP."}
+        sun={"titulo":"Ciclismo regenerativo","duracion":"45–75 min","intensidad":"Z1","descripcion":"Soltar piernas. Si no has recuperado, prioriza descanso completo."}
+    else:
+        gym={"titulo":"Gimnasio · mantenimiento","duracion":"50–60 min","intensidad":"RPE 6–7/10","descripcion":"Mantén el volumen habitual y técnica limpia, sin llegar al fallo."}
+        tue={"titulo":"Carrera de intensidad controlada","duracion":"45–55 min","intensidad":"4 × 4 min Z3–Z4","descripcion":"Calienta 12–15 min, realiza repeticiones controladas con recuperación equivalente y enfría 10 min."}
+        thu={"titulo":"Rodaje de carrera Z2","duracion":"35–45 min","intensidad":"Z2 cómoda","descripcion":"Rodaje aeróbico constante, sin buscar marcas ni añadir series."}
+        fri={"titulo":"Ciclismo · base","duracion":"60–75 min","intensidad":"Z2 baja","descripcion":"Primera salida del bloque, estable y sin picos de intensidad."}
+        sat={"titulo":"Ciclismo · fondo","duracion":"2–2,5 h","intensidad":"Z2","descripcion":"Salida de resistencia a intensidad uniforme; evita intervalos de FTP."}
+        sun={"titulo":"Ciclismo · fondo aeróbico","duracion":"1,5–2 h","intensidad":"Z2 baja","descripcion":"Completa el bloque a ritmo cómodo, priorizando la recuperación para la semana siguiente."}
+    def item(sport, key, data):
+        return {"deporte":sport,"clave":key,**data}
+    # Índices relativos al lunes de inicio (0 = lunes, 6 = domingo).
+    return {
+        0:[item("G","gym",gym)],
+        1:[item("G","gym",gym),item("C","runint",tue)],
+        2:[item("G","gym",gym)],
+        3:[item("G","gym",gym),item("C","run",thu)],
+        4:[item("B","bike",fri)],
+        5:[item("B","bike",sat)],
+        6:[item("B","bike",sun)],
+    }
+
+def build_weekly_plan(wellness_rows, today):
+    """Clasifica la semana con Form (TSB), tendencia de VFC y sueño."""
+    rows={r[0]:r for r in wellness_rows if r and r[0] <= today.isoformat()}
+    usable=[rows[k] for k in sorted(rows)]
+    latest=next((r for r in reversed(usable) if r[1] is not None and r[2] is not None),None)
+    form=round(float(latest[1])-float(latest[2]),1) if latest else None
+    def vals_between(start, end, index):
+        return [r[index] for day,r in rows.items() if start <= datetime.date.fromisoformat(day) <= end and r[index] is not None]
+    last_start=today-datetime.timedelta(days=6); prev_start=today-datetime.timedelta(days=13); prev_end=today-datetime.timedelta(days=7)
+    hrv_recent_values=vals_between(last_start,today,4); hrv_previous_values=vals_between(prev_start,prev_end,4)
+    sleep_recent_values=vals_between(last_start,today,5); sleep_previous_values=vals_between(prev_start,prev_end,5)
+    hrv7=mean_or_none(hrv_recent_values); hrv_prev=mean_or_none(hrv_previous_values)
+    sleep7=mean_or_none(sleep_recent_values); sleep_prev=mean_or_none(sleep_previous_values)
+    # Exige al menos tres registros por bloque para comparar VFC y cuatro
+    # noches para considerar que la media de sueño representa la semana.
+    hrv_change=round((hrv7/hrv_prev-1)*100,1) if len(hrv_recent_values)>=3 and len(hrv_previous_values)>=3 and hrv7 is not None and hrv_prev not in (None,0) else None
+    sleep_change=round(sleep7-sleep_prev,2) if len(sleep_recent_values)>=4 and len(sleep_previous_values)>=4 and sleep7 is not None and sleep_prev is not None else None
+    hrv_drop=hrv_change is not None and hrv_change <= -5.0
+    sleep_low=len(sleep_recent_values)>=4 and sleep7 is not None and sleep7 < 6.5
+    sleep_drop=sleep_change is not None and sleep_change <= -0.75
+    recovery_flags=[]
+    if hrv_drop: recovery_flags.append(f"la VFC media de 7 días ha caído {abs(hrv_change):.1f} % frente a los 7 días previos")
+    if sleep_low: recovery_flags.append(f"el sueño medio de 7 días es de {sleep7:.2f} h, por debajo de 6,5 h")
+    elif sleep_drop: recovery_flags.append(f"el sueño medio ha bajado {abs(sleep_change):.2f} h frente a la semana previa")
+    if form is None:
+        kind="estandar"; reason="No hay un Form (CTL y ATL) válido reciente; se usa una semana estándar prudente."
+    elif form < -22 or hrv_drop or sleep_low or sleep_drop:
+        kind="descarga"
+        parts=[]
+        if form < -22: parts.append(f"Form {form:.1f}, inferior a −22")
+        parts.extend(recovery_flags)
+        reason="Semana de asimilación porque "+"; ".join(parts)+"."
+    elif form > -10 and hrv_change is not None and not hrv_drop and len(sleep_recent_values)>=4 and sleep7 is not None and sleep7 >= 6.5:
+        kind="carga"; reason=f"Form {form:.1f} superior a −10, VFC sin caída significativa"+(f" y sueño medio de {sleep7:.2f} h" if sleep7 is not None else "")+"."
+    else:
+        kind="estandar"
+        if form > -10 and (hrv_change is None or len(sleep_recent_values)<4 or sleep7 is None):
+            reason=f"Form {form:.1f} favorable, pero faltan datos suficientes de VFC o sueño para confirmar una recuperación completa; se mantiene una semana estándar."
+        else:
+            reason=f"Form {form:.1f} dentro de la zona de trabajo; se mantienen intensidades controladas."
+    metrics={"form":form,"ctl":latest[1] if latest else None,"atl":latest[2] if latest else None,"hrv7":hrv7,"hrvPrev7":hrv_prev,"hrvChangePct":hrv_change,"sleep7":sleep7,"sleepPrev7":sleep_prev,"sleepChange":sleep_change,"hrvDrop":hrv_drop,"sleepLow":sleep_low,"sleepDrop":sleep_drop,"hrvSamples7":len(hrv_recent_values),"hrvSamplesPrev7":len(hrv_previous_values),"sleepSamples7":len(sleep_recent_values),"sleepSamplesPrev7":len(sleep_previous_values),"generatedAt":today.isoformat()}
+    monday=today-datetime.timedelta(days=today.weekday())
+    weeks=[]
+    for offset in (0,7):
+        start=monday+datetime.timedelta(days=offset); end=start+datetime.timedelta(days=6)
+        template=weekly_sessions(kind)
+        days={}
+        for dow,items in template.items():
+            date=(start+datetime.timedelta(days=dow)).isoformat()
+            days[date]=items
+        weeks.append({"inicio":start.isoformat(),"fin":end.isoformat(),"tipo":kind,"etiqueta":{"carga":"Semana de Carga","estandar":"Semana Estándar","descarga":"Semana de Descarga"}[kind],"provisional":bool(offset),"motivo":reason if not offset else reason+" La semana siguiente es provisional y se recalculará con los nuevos datos de recuperación.","metricas":metrics,"dias":days})
+    return {"generado":today.isoformat(),"semanas":weeks,"criterios":{"formCarga":"> −10","formEstandar":"−22 a −10","formDescarga":"< −22","caidaVFC":"media 7 días al menos 5 % inferior a los 7 días previos","suenoBajo":"media de 7 días inferior a 6,5 h","caidaSueno":"media de 7 días al menos 0,75 h inferior a los 7 días previos"}}
+
 now=datetime.datetime.now(datetime.timezone.utc).date()
 oldest=now-datetime.timedelta(days=56)
 oldest60=now-datetime.timedelta(days=60)
@@ -354,10 +478,13 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
     wellness_rows.append([day,rounded(number(d,"ctl")),rounded(number(d,"atl")),rounded(number(d,"restingHR"),0),rounded(hrv),sleep_h,rounded(number(d,"sleepScore")),rounded(number(d,"vo2max")),number(d,"steps"),rounded(number(d,"weight"))])
 if not wellness_rows: raise RuntimeError("Wellness no contiene días utilizables; datos.js no se modificará.")
 
+plan_semanal=build_weekly_plan(wellness_rows,now)
+
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
 for key,value in (("act",act_rows),("gym",gym),("notas",notes),("bienestar",wellness_rows),("vueltas",laps),("series",series),("curva42",power_curve)):
     source=js_replace_property(source,key,value)
+source=js_upsert_property(source,"planSemanal",plan_semanal)
 source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
 DATA_FILE.write_text(source,encoding="utf-8")
-print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series, curva de potencia 42 días (Ride/VirtualRide y ciclismo equivalente) y {len(gym)} sesiones de gimnasio con pesos detectados.")
+print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {stream_count} streams, {len(series)} series, curva de potencia 42 días (Ride/VirtualRide y ciclismo equivalente) y {len(gym)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}.")
