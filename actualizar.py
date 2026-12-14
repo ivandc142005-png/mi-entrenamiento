@@ -639,6 +639,142 @@ def build_weekly_plan(wellness_rows, today):
         weeks.append({"inicio":start.isoformat(),"fin":end.isoformat(),"tipo":kind,"etiqueta":{"carga":"Semana de Carga","estandar":"Semana Estándar","descarga":"Semana de Descarga"}[kind],"provisional":bool(offset),"motivo":reason if not offset else reason+" La semana siguiente es provisional y se recalculará con los nuevos datos de recuperación.","metricas":metrics,"dias":days})
     return {"generado":today.isoformat(),"semanas":weeks,"criterios":{"formCarga":"> −10","formEstandar":"−22 a −10","formDescarga":"< −22","caidaVFC":"media 7 días al menos 5 % inferior a los 7 días previos","suenoBajo":"media de 7 días inferior a 6,5 h","caidaSueno":"media de 7 días al menos 0,75 h inferior a los 7 días previos"}}
 
+
+def parse_workout_structure(description):
+    """Convierte el texto de intervals.icu en bloques visuales y estima su duración/carga."""
+    blocks=[]; current=None
+    for raw in (description or "").replace("\r", "").split("\n"):
+        line=raw.strip()
+        if not line or line == "[AutoPlan]": continue
+        if line.startswith("-") and current is not None:
+            step=line[1:].strip()
+            m=re.search(r"(\d+(?:[.,]\d+)?)\s*m\b",step,re.I)
+            minutes=float(m.group(1).replace(",", ".")) if m else 0
+            zone_match=re.search(r"\bZ(\d+)\b",step,re.I)
+            zone=int(zone_match.group(1)) if zone_match else None
+            if zone is None:
+                ftp_match=re.search(r"(\d+(?:[.,]\d+)?)\s*%\s*FTP",step,re.I)
+                if ftp_match:
+                    pct=float(ftp_match.group(1).replace(",", "."))
+                    zone=1 if pct<55 else 2 if pct<75 else 3 if pct<90 else 4 if pct<105 else 5
+            current["steps"].append({"texto":step,"min":minutes,"zona":zone})
+        else:
+            current={"titulo":line,"steps":[]}; blocks.append(current)
+    total=sum(st["min"] for b in blocks for st in b["steps"])
+    # Estimación de TSS a partir de duración y zona prescrita; se usa solo
+    # cuando intervals.icu no aporta una carga prevista explícita.
+    weighted=0.0
+    for b in blocks:
+        for st in b["steps"]:
+            z=st["zona"] or 2
+            factor=min(1.15, max(.45, {1:.55,2:.70,3:.85,4:.98,5:1.12,6:1.25}.get(z,.75)))
+            weighted += st["min"]/60 * factor*factor*100
+    return blocks, round(total*60), round(weighted) if total else None
+
+def compliance_score(actual_seconds, actual_load, planned_seconds, planned_load):
+    """Puntuación simétrica: 50 % duración y 50 % carga/intensidad."""
+    def similarity(a, p):
+        if not a or not p or p <= 0: return None
+        return max(0.0, 100.0 * (1.0 - abs(a-p)/p))
+    ds=similarity(actual_seconds, planned_seconds)
+    ls=similarity(actual_load, planned_load)
+    parts=[(ds,.5),(ls,.5)] if ds is not None and ls is not None else ([(ds,1.0)] if ds is not None else ([(ls,1.0)] if ls is not None else []))
+    if not parts: return None, "No hay datos suficientes para puntuar la sesión."
+    score=round(sum(v*w for v,w in parts)/sum(w for _,w in parts))
+    duration_delta=(actual_seconds/planned_seconds-1)*100 if actual_seconds and planned_seconds else None
+    load_delta=(actual_load/planned_load-1)*100 if actual_load is not None and planned_load else None
+    comments=[]
+    if duration_delta is not None:
+        if duration_delta < -.10: comments.append(f"duración {abs(round(duration_delta))} % inferior a la prevista")
+        elif duration_delta > .10: comments.append(f"duración {round(duration_delta)} % superior a la prevista")
+        else: comments.append("duración muy próxima al objetivo")
+    if load_delta is not None:
+        if load_delta < -.10: comments.append(f"carga {abs(round(load_delta))} % inferior a la prevista")
+        elif load_delta > .10: comments.append(f"carga {round(load_delta)} % superior a la prevista")
+        else: comments.append("carga muy próxima al objetivo")
+    if score >= 95: verdict="Sesión prácticamente clavada al plan"
+    elif score >= 85: verdict="Sesión muy bien ajustada al entrenamiento previsto"
+    elif score >= 70: verdict="Buen cumplimiento, con diferencias moderadas"
+    elif score >= 50: verdict="Cumplimiento parcial; hubo diferencias relevantes"
+    else: verdict="La sesión se alejó bastante de lo planificado"
+    return score, verdict + (": " + "; ".join(comments) + "." if comments else ".")
+
+def build_training_links(activities, act_rows, weekly_plan, oldest, today):
+    """Relaciona actividades Run/Ride con WORKOUT del día y exporta planes por deporte."""
+    query=urllib.parse.urlencode({"oldest":oldest.isoformat(),"newest":today.isoformat(),"category":"WORKOUT"})
+    events=api(f"/athlete/{ATHLETE}/events?{query}")
+    if not isinstance(events,list): events=[]
+    planned_by_day={}; plan_catalog={"B":[],"C":[]}
+    generated_notes={}
+    for week in weekly_plan.get("semanas",[]):
+        for day,sessions in week.get("dias",{}).items():
+            for session in sessions:
+                if session.get("deporte") in ("B","C"):
+                    generated_notes[(day,session.get("deporte"))]=session.get("descripcion","")
+    for ev in events:
+        day=safe_text(ev.get("start_date_local") or ev.get("start_date"))[:10]
+        et=safe_text(ev.get("type")); sport="C" if et in ("Run","TrailRun","VirtualRun") else "B" if et in ("Ride","VirtualRide","GravelRide","MountainBikeRide","EBikeRide","IndoorRide") else None
+        if not day or not sport: continue
+        detail=ev
+        if ev.get("id") is not None:
+            try:
+                full=api(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(ev['id']))}")
+                if isinstance(full,dict): detail=full
+            except Exception as exc:
+                print(f"Aviso: no se pudo ampliar WORKOUT {ev.get('id')}: {exc}",file=sys.stderr)
+        desc=safe_text(detail.get("description")); blocks,block_seconds,estimated_load=parse_workout_structure(desc)
+        planned_seconds=int(number(detail,"moving_time","duration",default=block_seconds) or block_seconds or 0)
+        title=safe_text(detail.get("name")) or (blocks[0]["titulo"] if blocks else "Entrenamiento planificado")
+        notes_text=safe_text(detail.get("athlete_notes") or detail.get("notes") or detail.get("description_notes"))
+        # [AutoPlan] y el texto de bloques no son notas del entrenador.
+        if not notes_text:
+            notes_text=next((safe_text(detail.get(k)) for k in ("icu_athlete_notes","coach_notes") if safe_text(detail.get(k))),"")
+        if not notes_text:
+            notes_text=generated_notes.get((day,sport),"")
+        item={"fecha":day,"deporte":sport,"titulo":title,"duracionSeg":planned_seconds,"duracion":f"{round(planned_seconds/60)} min" if planned_seconds else "—",
+              "carga":number(detail,"icu_training_load","training_load"),"cargaEstimada":estimated_load,"bloques":blocks,"notas":notes_text,
+              "descripcion":desc,"tipo":"WORKOUT"}
+        planned_by_day.setdefault((day,sport),[]).append(item)
+    # Si el calendario no contiene un evento (p. ej. plan aún no sincronizado),
+    # la plantilla semanal generada es la fuente alternativa.
+    for week in weekly_plan.get("semanas",[]):
+        for day,sessions in week.get("dias",{}).items():
+            for session in sessions:
+                sport=session.get("deporte")
+                if sport not in ("B","C"): continue
+                if planned_by_day.get((day,sport)): continue
+                try: desc=workout_description({**session,"_date":day},week.get("tipo","estandar"))
+                except Exception: desc=""
+                blocks,block_seconds,estimated_load=parse_workout_structure(desc)
+                duration=duration_seconds(session.get("duracion")) or block_seconds
+                planned_by_day.setdefault((day,sport),[]).append({"fecha":day,"deporte":sport,"titulo":session.get("titulo") or "Entrenamiento planificado",
+                    "duracionSeg":duration,"duracion":session.get("duracion") or (f"{round(duration/60)} min" if duration else "—"),"carga":None,"cargaEstimada":estimated_load,
+                    "bloques":blocks,"notas":session.get("descripcion", ""),"descripcion":desc,"tipo":"PLAN_SEMANAL"})
+    for (day,sport),items in planned_by_day.items(): plan_catalog[sport].extend(items)
+    links={}; row_index=0
+    for a in activities:
+        day=date_of(a)
+        if not day: continue
+        if row_index >= len(act_rows): break
+        row=act_rows[row_index]; row_index += 1
+        typ=activity_type(a.get("type","")); sport=typ if typ in ("B","C") else None
+        if not sport: continue
+        candidates=planned_by_day.get((day,sport),[])
+        if not candidates: continue
+        # En caso de varias sesiones del mismo deporte/día, asigna la más
+        # cercana por duración para evitar vincular una sesión equivocada.
+        actual_seconds=int(number(a,"moving_time",default=0) or 0)
+        plan=min(candidates,key=lambda x:abs((x.get("duracionSeg") or actual_seconds)-actual_seconds))
+        actual_load=number(a,"icu_training_load","training_load")
+        if actual_load is not None and actual_load <= 0: actual_load=None
+        planned_load=plan.get("carga") or plan.get("cargaEstimada")
+        score,comment=compliance_score(actual_seconds,actual_load,plan.get("duracionSeg"),planned_load)
+        link={"titulo":plan["titulo"],"duracion":plan["duracion"],"duracionSeg":plan["duracionSeg"],"carga":plan.get("carga") or plan.get("cargaEstimada"),
+              "cargaPrevistaReal":plan.get("carga"),"bloques":plan["bloques"],"notas":plan.get("notas") or "",
+              "puntuacion":score,"comentario":comment,"fecha":day,"origen":plan.get("tipo")}
+        row.append(link); links[f"{day}|{sport}|{actual_seconds}"]=link
+    return plan_catalog,links
+
 now=datetime.datetime.now(datetime.timezone.utc).date()
 oldest=now-datetime.timedelta(days=56)
 oldest60=now-datetime.timedelta(days=60)
@@ -754,9 +890,11 @@ plan_semanal=build_weekly_plan(wellness_rows,now)
 # calendario, el script aborta antes de publicar datos.js para no ocultar el error.
 calendar_sync=sync_weekly_plan(plan_semanal,now)
 
+plan_catalog, plan_links = build_training_links(activities, act_rows, plan_semanal, oldest, now)
+
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
-for key,value in (("act",act_rows),("gym",gym),("gymSessions",gym_sessions),("gymMeta",gym_meta),("notas",notes),("bienestar",wellness_rows),("vueltas",laps),("series",series),("curva42",power_curve)):
+for key,value in (("act",act_rows),("planes",plan_catalog),("planRealizado",plan_links),("gym",gym),("gymSessions",gym_sessions),("gymMeta",gym_meta),("notas",notes),("bienestar",wellness_rows),("vueltas",laps),("series",series),("curva42",power_curve)):
     if re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:", source):
         source=js_replace_property(source,key,value)
     else:
