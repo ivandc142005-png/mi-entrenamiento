@@ -7,7 +7,6 @@ ATHLETE = "i582249"  # mismo atleta que actualizar_streams.ps1
 BASE = "https://intervals.icu/api/v1"
 STEP = 15
 LTHR = 172
-FTP = 232  # respaldo; se actualiza desde intervals.icu o cfg.ftp
 MAX_STREAM_ACTIVITIES = 15
 ROOT = Path(__file__).resolve().parent
 DATA_FILE = ROOT / "datos.js"
@@ -41,46 +40,6 @@ def api_request(path, method="GET", payload=None):
 
 def api(path):
     return api_request(path, "GET")
-
-
-def resolve_ftp():
-    """Obtiene el FTP vigente del atleta; usa cfg.ftp y 232 W como respaldos."""
-    global FTP
-    configured = None
-    try:
-        source = DATA_FILE.read_text(encoding="utf-8")
-        cfg_match = re.search(r"\bcfg\s*:\s*\{([^}]+)\}", source, re.S)
-        if cfg_match:
-            ftp_match = re.search(r"\bftp\s*:\s*(\d+(?:\.\d+)?)", cfg_match.group(1), re.I)
-            if ftp_match:
-                configured = float(ftp_match.group(1))
-    except OSError:
-        pass
-    try:
-        athlete = api(f"/athlete/{urllib.parse.quote(ATHLETE)}")
-        remote = number(athlete, "ftp")
-        if remote and remote > 0:
-            FTP = round(remote)
-            return FTP
-    except Exception as exc:
-        print(f"Aviso: no se pudo consultar FTP en intervals.icu: {exc}", file=sys.stderr)
-    if configured and configured > 0:
-        FTP = round(configured)
-    return FTP
-
-
-def hr_zone_text(zone):
-    return {1: "Z1 HR (116-145 bpm)", 2: "Z2 HR (146-153 bpm)",
-            3: "Z3 HR (154-162 bpm)", 4: "Z4 HR (163-172 bpm)",
-            5: "Z5 HR (>172 bpm)"}[int(zone)]
-
-
-def power_zone_text(zone):
-    ranges = {1: (0.41, 0.55), 2: (0.56, 0.75), 3: (0.76, 0.90),
-              4: (0.91, 1.05), 5: (1.06, 1.20)}
-    low, high = ranges[int(zone)]
-    return f"Z{zone} ({round(FTP * low)}-{round(FTP * high)}W)"
-
 
 def number(obj, *keys, default=None):
     for key in keys:
@@ -339,40 +298,40 @@ def workout_description(session, week_kind):
     if sport == "C" and key == "runint":
         if kind == "carga":
             blocks = [
-                "Calentamiento\n- 12m Z1 HR (116-145 bpm)",
-                "Intervalos 6x\n- 3m Z4 HR (163-172 bpm)\n- 2m Z1 HR (116-145 bpm)",
-                "Vuelta a la calma\n- 10m Z1 HR (116-145 bpm)",
+                "Calentamiento\n- 12m Z1 HR",
+                "Intervalos 6x\n- 3m Z4 HR\n- 2m Z1 HR",
+                "Vuelta a la calma\n- 10m Z1 HR",
             ]
         elif kind == "descarga":
             blocks = [
-                "Calentamiento\n- 8m Z1 HR (116-145 bpm)",
-                "Rodaje suave\n- 20m Z2 HR (146-153 bpm)",
-                "Vuelta a la calma\n- 7m Z1 HR (116-145 bpm)",
+                "Calentamiento\n- 8m Z1 HR",
+                "Rodaje suave\n- 20m Z2 HR",
+                "Vuelta a la calma\n- 7m Z1 HR",
             ]
         else:
             blocks = [
-                "Calentamiento\n- 12m Z1 HR (116-145 bpm)",
-                "Intervalos 4x\n- 4m Z3 HR (154-162 bpm)\n- 4m Z1 HR (116-145 bpm)",
-                "Vuelta a la calma\n- 10m Z1 HR (116-145 bpm)",
+                "Calentamiento\n- 12m Z1 HR",
+                "Intervalos 4x\n- 4m Z3 HR\n- 4m Z1 HR",
+                "Vuelta a la calma\n- 10m Z1 HR",
             ]
     elif sport == "C":  # Rodaje del jueves
         if kind == "descarga":
             blocks = [
-                "Calentamiento\n- 5m Z1 HR (116-145 bpm)",
-                "Rodaje regenerativo\n- 20m Z1 HR (116-145 bpm)",
-                "Vuelta a la calma\n- 5m Z1 HR (116-145 bpm)",
+                "Calentamiento\n- 5m Z1 HR",
+                "Rodaje regenerativo\n- 20m Z1 HR",
+                "Vuelta a la calma\n- 5m Z1 HR",
             ]
         elif kind == "carga":
             blocks = [
-                "Calentamiento\n- 8m Z1 HR (116-145 bpm)",
-                "Rodaje aeróbico\n- 30m Z2 HR (146-153 bpm)",
-                "Vuelta a la calma\n- 7m Z1 HR (116-145 bpm)",
+                "Calentamiento\n- 8m Z1 HR",
+                "Rodaje aeróbico\n- 30m Z2 HR",
+                "Vuelta a la calma\n- 7m Z1 HR",
             ]
         else:
             blocks = [
-                "Calentamiento\n- 8m Z1 HR (116-145 bpm)",
-                "Rodaje aeróbico\n- 25m Z2 HR (146-153 bpm)",
-                "Vuelta a la calma\n- 7m Z1 HR (116-145 bpm)",
+                "Calentamiento\n- 8m Z1 HR",
+                "Rodaje aeróbico\n- 25m Z2 HR",
+                "Vuelta a la calma\n- 7m Z1 HR",
             ]
 
     # Ciclismo: zonas de potencia con FTP de referencia de 232 W.
@@ -380,72 +339,62 @@ def workout_description(session, week_kind):
         weekday = datetime.date.fromisoformat(session["_date"]).weekday()
         if kind == "carga" and weekday == 4:
             blocks = [
-                "Calentamiento\n- 10m Z1 (95-128W)",
-                "Activación\n- 40m Z2 (130-174W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 10m Z1",
+                "Activación\n- 40m Z2",
+                "Vuelta a la calma\n- 10m Z1",
             ]
         elif kind == "carga" and weekday == 5:
             blocks = [
-                "Calentamiento\n- 20m Z1 (95-128W)",
-                "Umbral 3x\n- 12m 95% FTP (220W)\n- 8m Z2 (130-174W)",
-                "Fondo aeróbico\n- 120m Z2 (130-174W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 20m Z1",
+                "Umbral 3x\n- 12m 95% FTP\n- 8m Z2",
+                "Fondo aeróbico\n- 120m Z2",
+                "Vuelta a la calma\n- 10m Z1",
             ]
         elif kind == "carga":
             blocks = [
-                "Calentamiento\n- 15m Z1 (95-128W)",
-                "Fondo aeróbico\n- 125m Z2 (130-174W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 15m Z1",
+                "Fondo aeróbico\n- 125m Z2",
+                "Vuelta a la calma\n- 10m Z1",
             ]
         elif kind == "descarga" and weekday == 4:
             blocks = [
-                "Calentamiento\n- 10m Z1 (95-128W)",
-                "Pedaleo fácil\n- 35m Z1 (95-128W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 10m Z1",
+                "Pedaleo fácil\n- 35m Z1",
+                "Vuelta a la calma\n- 10m Z1",
             ]
         elif kind == "descarga" and weekday == 5:
             blocks = [
-                "Calentamiento\n- 10m Z1 (95-128W)",
-                "Resistencia suave\n- 55m Z2 (130-174W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 10m Z1",
+                "Resistencia suave\n- 55m Z2",
+                "Vuelta a la calma\n- 10m Z1",
             ]
         elif kind == "descarga":
             blocks = [
-                "Calentamiento\n- 10m Z1 (95-128W)",
-                "Pedaleo regenerativo\n- 45m Z1 (95-128W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 10m Z1",
+                "Pedaleo regenerativo\n- 45m Z1",
+                "Vuelta a la calma\n- 10m Z1",
             ]
         elif weekday == 4:
             blocks = [
-                "Calentamiento\n- 10m Z1 (95-128W)",
-                "Base aeróbica\n- 45m Z2 (130-174W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 10m Z1",
+                "Base aeróbica\n- 45m Z2",
+                "Vuelta a la calma\n- 10m Z1",
             ]
         elif weekday == 5:
             blocks = [
-                "Calentamiento\n- 15m Z1 (95-128W)",
-                "Fondo aeróbico\n- 105m Z2 (130-174W)",
-                "Vuelta a la calma\n- 15m Z1 (95-128W)",
+                "Calentamiento\n- 15m Z1",
+                "Fondo aeróbico\n- 105m Z2",
+                "Vuelta a la calma\n- 15m Z1",
             ]
         else:
             blocks = [
-                "Calentamiento\n- 10m Z1 (95-128W)",
-                "Fondo aeróbico\n- 85m Z2 (130-174W)",
-                "Vuelta a la calma\n- 10m Z1 (95-128W)",
+                "Calentamiento\n- 10m Z1",
+                "Fondo aeróbico\n- 85m Z2",
+                "Vuelta a la calma\n- 10m Z1",
             ]
     else:
         raise ValueError(f"Deporte/entrenamiento no admitido para intervals.icu: {sport}/{key}")
 
-    if sport == "B":
-        # Recalcula rangos y objetivo FTP con el valor vigente del atleta.
-        normalized = []
-        for block in blocks:
-            block = re.sub(r"Z([1-5])\s*\(\d+-\d+W\)",
-                           lambda m: power_zone_text(int(m.group(1))), block)
-            block = re.sub(r"(\d+(?:[.,]\d+)?% FTP) \(\d+W\)",
-                           lambda m: m.group(1) + f" ({round(FTP * float(m.group(1).split('%')[0].replace(',', '.')) / 100)}W)", block)
-            normalized.append(block)
-        blocks = normalized
     return "\n\n".join(blocks) + "\n\n[AutoPlan]\n"
 
 
@@ -485,8 +434,6 @@ def sync_weekly_plan(plan, today):
             title = safe_text(session.get("titulo")) or "Entrenamiento planificado"
             duration = safe_text(session.get("duracion"))
             description = workout_description({**session, "_date": day}, week.get("tipo", "estandar"))
-            _, exact_block_seconds, _ = parse_workout_structure(description)
-            exact_duration = exact_block_seconds or duration_seconds(duration)
             desired[external_id] = {
                 "category": "WORKOUT",
                 "start_date_local": day + "T00:00:00",
@@ -494,7 +441,7 @@ def sync_weekly_plan(plan, today):
                 "name": title,
                 "description": description,
                 "external_id": external_id,
-                **({"moving_time": exact_duration} if exact_duration else {})
+                **({"moving_time": duration_seconds(duration)} if duration_seconds(duration) else {})
             }
 
     # Solo se manipulan eventos WORKOUT con external_id propio y marca [AutoPlan].
@@ -710,12 +657,10 @@ def parse_workout_structure(description):
                 if ftp_match:
                     pct=float(ftp_match.group(1).replace(",", "."))
                     zone=1 if pct<55 else 2 if pct<75 else 3 if pct<90 else 4 if pct<105 else 5
-            repeat_match = re.search(r"(\d+)\s*x", current["titulo"], re.I)
-            repetitions = max(1, int(repeat_match.group(1))) if repeat_match else 1
-            current["steps"].append({"texto":step,"min":minutes,"zona":zone,"repeticiones":repetitions})
+            current["steps"].append({"texto":step,"min":minutes,"zona":zone})
         else:
             current={"titulo":line,"steps":[]}; blocks.append(current)
-    total=sum(st["min"] * st.get("repeticiones", 1) for b in blocks for st in b["steps"])
+    total=sum(st["min"] for b in blocks for st in b["steps"])
     # Estimación de TSS a partir de duración y zona prescrita; se usa solo
     # cuando intervals.icu no aporta una carga prevista explícita.
     weighted=0.0
@@ -723,7 +668,7 @@ def parse_workout_structure(description):
         for st in b["steps"]:
             z=st["zona"] or 2
             factor=min(1.15, max(.45, {1:.55,2:.70,3:.85,4:.98,5:1.12,6:1.25}.get(z,.75)))
-            weighted += st["min"] * st.get("repeticiones", 1)/60 * factor*factor*100
+            weighted += st["min"]/60 * factor*factor*100
     return blocks, round(total*60), round(weighted) if total else None
 
 def compliance_score(actual_seconds, actual_load, planned_seconds, planned_load):
@@ -830,9 +775,6 @@ def build_training_links(activities, act_rows, weekly_plan, oldest, today):
         row.append(link); links[f"{day}|{sport}|{actual_seconds}"]=link
     return plan_catalog,links
 
-FTP = resolve_ftp()
-print(f"FTP utilizado para las zonas de ciclismo: {FTP} W")
-
 now=datetime.datetime.now(datetime.timezone.utc).date()
 oldest=now-datetime.timedelta(days=56)
 oldest60=now-datetime.timedelta(days=60)
@@ -930,17 +872,95 @@ for activity_index, a in enumerate(activities):
             entry["d"]=entry["dist"]
         series[key]=entry
 
+def clean_json_value(value):
+    """Normaliza valores de wellness para serializarlos sin NaN/Infinity."""
+    if isinstance(value, dict):
+        return {str(k): clean_json_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean_json_value(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+def clamp(value, low=0.0, high=100.0):
+    return max(low, min(high, value))
+
+def numeric_quality(value):
+    """Convierte sleepQuality numérico o textual a 0-100 cuando es posible."""
+    if value is None or value == "": return None
+    try:
+        q=float(value)
+        if not math.isfinite(q): return None
+        if 0 <= q <= 1: q *= 100
+        elif 1 < q <= 10: q *= 10
+        return clamp(q)
+    except (TypeError, ValueError):
+        text_value=str(value).strip().lower()
+        mapping={"poor":25,"bad":25,"malo":25,"baja":25,"fair":50,"regular":50,
+                 "good":75,"bueno":75,"buena":75,"great":90,"excellent":100,
+                 "excelente":100,"muy bueno":90}
+        return mapping.get(text_value)
+
 wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={oldest60.isoformat()}&newest={now.isoformat()}")
 if not isinstance(wellness,list) or not wellness:
     raise RuntimeError("No se pudo descargar wellness; datos.js no se modificará.")
 wellness_rows=[]
-for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
+wellness_detail=[]
+wellness_sorted=sorted((d for d in wellness if isinstance(d,dict)),key=lambda x:safe_text(x.get("id")))
+for d in wellness_sorted:
     day=safe_text(d.get("id"))[:10]
     if not day: continue
     hrv=number(d,"hrvSDNN","hrv")
     sleep=number(d,"sleepSecs")
     sleep_h=round(sleep/3600,2) if sleep is not None else None
-    wellness_rows.append([day,rounded(number(d,"ctl")),rounded(number(d,"atl")),rounded(number(d,"restingHR"),0),rounded(hrv),sleep_h,rounded(number(d,"sleepScore")),rounded(number(d,"vo2max")),number(d,"steps"),rounded(number(d,"weight"))])
+    # La media de referencia usa exclusivamente días anteriores (hasta 30 días).
+    try: day_date=datetime.date.fromisoformat(day)
+    except ValueError: continue
+    prior=[x for x in wellness_sorted if safe_text(x.get("id"))[:10] < day and
+           (day_date-datetime.date.fromisoformat(safe_text(x.get("id"))[:10])).days <= 30]
+    hrv_base=[v for x in prior if (v:=number(x,"hrvSDNN","hrv")) is not None and v>0]
+    rhr_base=[v for x in prior if (v:=number(x,"restingHR")) is not None and v>0]
+    hrv_avg=(sum(hrv_base)/len(hrv_base)) if hrv_base else None
+    rhr_avg=(sum(rhr_base)/len(rhr_base)) if rhr_base else None
+    hrv_score=clamp(75 + ((hrv/hrv_avg-1)*250)) if hrv is not None and hrv_avg else None
+    rhr=number(d,"restingHR")
+    rhr_score=clamp(75 - ((rhr-rhr_avg)*5)) if rhr is not None and rhr_avg is not None else None
+    duration_score=clamp(sleep/28800*100) if sleep is not None and sleep>=0 else None
+    quality_score=numeric_quality(d.get("sleepScore"))
+    if quality_score is None: quality_score=numeric_quality(d.get("sleepQuality"))
+    sleep_parts=[v for v in (duration_score,quality_score) if v is not None]
+    sleep_component=sum(sleep_parts)/len(sleep_parts) if sleep_parts else None
+    weighted=[(hrv_score,.35),(rhr_score,.25),(sleep_component,.40)]
+    available=[(v,w) for v,w in weighted if v is not None]
+    recovery=sum(v*w for v,w in available)/sum(w for _,w in available) if available else None
+    # Conserva campos normalizados y la respuesta original completa para no perder
+    # métricas adicionales que intervals.icu incorpore en el endpoint.
+    efficiency=number(d,"sleepEfficiency")
+    if efficiency is None:
+        awake_for_eff=number(d,"awakeSecs")
+        if sleep is not None and awake_for_eff is not None and sleep+awake_for_eff>0:
+            efficiency=sleep/(sleep+awake_for_eff)*100
+    detail={
+        "date":day,
+        "sleepSecs":rounded(sleep,0),"sleepHours":sleep_h,
+        "sleepScore":rounded(number(d,"sleepScore")),"sleepQuality":clean_json_value(d.get("sleepQuality")),
+        "remSecs":rounded(number(d,"remSecs"),0),"deepSecs":rounded(number(d,"deepSecs"),0),
+        "lightSecs":rounded(number(d,"lightSecs"),0),"awakeSecs":rounded(number(d,"awakeSecs"),0),
+        "sleepStart":clean_json_value(d.get("sleepStart")),"sleepEnd":clean_json_value(d.get("sleepEnd")),
+        "sleepEfficiency":rounded(efficiency),
+        "hrv":rounded(hrv),"restingHR":rounded(rhr,0),"respiration":rounded(number(d,"respiration")),
+        "spO2":rounded(number(d,"spO2")),"vo2max":rounded(number(d,"vo2max")),
+        "ctl":rounded(number(d,"ctl")),"atl":rounded(number(d,"atl")),"tsb":rounded(number(d,"tsb")),
+        "steps":number(d,"steps"),"weight":rounded(number(d,"weight")),
+        "hrvBaseline30d":rounded(hrv_avg),"restingHRBaseline30d":rounded(rhr_avg),
+        "recoveryScore":rounded(recovery,0),
+        "recoveryComponents":{"hrv":rounded(hrv_score,1),"restingHR":rounded(rhr_score,1),"sleep":rounded(sleep_component,1)},
+        "source":clean_json_value(d)
+    }
+    wellness_detail.append(detail)
+    wellness_rows.append([day,rounded(number(d,"ctl")),rounded(number(d,"atl")),rounded(rhr,0),rounded(hrv),sleep_h,rounded(number(d,"sleepScore")),rounded(number(d,"vo2max")),number(d,"steps"),rounded(number(d,"weight"))])
 if not wellness_rows: raise RuntimeError("Wellness no contiene días utilizables; datos.js no se modificará.")
 
 plan_semanal=build_weekly_plan(wellness_rows,now)
@@ -952,7 +972,7 @@ plan_catalog, plan_links = build_training_links(activities, act_rows, plan_seman
 
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
-for key,value in (("act",act_rows),("planes",plan_catalog),("planRealizado",plan_links),("gym",gym),("gymSessions",gym_sessions),("gymMeta",gym_meta),("notas",notes),("bienestar",wellness_rows),("vueltas",laps),("series",series),("curva42",power_curve)):
+for key,value in (("act",act_rows),("planes",plan_catalog),("planRealizado",plan_links),("gym",gym),("gymSessions",gym_sessions),("gymMeta",gym_meta),("notas",notes),("bienestar",wellness_rows),("bienestarDetallado",wellness_detail),("vueltas",laps),("series",series),("curva42",power_curve)):
     if re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:", source):
         source=js_replace_property(source,key,value)
     else:
