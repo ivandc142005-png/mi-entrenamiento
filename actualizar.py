@@ -917,7 +917,7 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
     if not isinstance(d,dict): continue
     day=safe_text(d.get("id"))[:10]
     if not day: continue
-    hrv=number(d,"hrvSDNN","hrv")
+    hrv=number(d,"hrvRMSSD","hrvRmssd","rmssd","rMSSD","hrvSDNN","hrv")
     sleep=number(d,"sleepSecs","sleepDurationSecs")
     if sleep is None:
         sh=number(d,"sleepHours","sleepDurationHours")
@@ -951,7 +951,7 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
         "lightSecs":rounded(as_seconds(light),0),"awakeSecs":rounded(as_seconds(awake),0),
         "timeInBedSecs":rounded(as_seconds(in_bed),0),"sleepStart":start,"sleepEnd":end,
         "sleepEfficiency":rounded(float(efficiency),3) if efficiency is not None else None,
-        "sleepLatencySecs":rounded(as_seconds(latency),0),"respiration":rounded(number(d,"respiration"),1),
+        "sleepLatencySecs":rounded(as_seconds(latency),0),"respiration":rounded(number(d,"respiration","respiratoryRate","respirationRate","rr"),1),
         "spO2":rounded(number(d,"spO2"),1),"vo2max":rounded(number(d,"vo2max")),
         "steps":number(d,"steps"),"weight":rounded(number(d,"weight")),
         "recoveryScore":rounded(number(d,"readiness","recoveryScore")),
