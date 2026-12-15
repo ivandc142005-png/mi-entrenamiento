@@ -918,7 +918,9 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
     day=safe_text(d.get("id"))[:10]
     if not day: continue
     hrv=number(d,"hrvRMSSD","hrvRmssd","rmssd","rMSSD","hrvSDNN","hrv")
-    sleep=number(d,"sleepSecs","sleepDurationSecs")
+    sleep=number(d,"sleepSecs","sleepDurationSecs","tst","TST")
+    if sleep is None:
+        sleep=first_value(d,"sleepSecs","sleepDurationSecs","tst","TST")
     if sleep is None:
         sh=number(d,"sleepHours","sleepDurationHours")
         sleep=sh*3600 if sh is not None else None
@@ -929,7 +931,7 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
     deep=first_value(d,"deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs")
     light=first_value(d,"lightSecs","LightSleep","lightSleepSecs","LightSleepSecs")
     awake=first_value(d,"awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs")
-    in_bed=first_value(d,"timeInBedSecs","TimeInBedSecs","timeInBed")
+    in_bed=first_value(d,"timeInBedSecs","TimeInBedSecs","inBedSecs","InBedSecs","tib","TIB","timeInBed","timeInBedSeconds")
     if in_bed is None:
         bed_hours=first_value(d,"timeInBedHours","TimeInBedHours")
         if bed_hours is not None:
@@ -941,7 +943,19 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
         except (TypeError,ValueError,ZeroDivisionError): efficiency=None
     start=first_value(d,"sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime","sleepStartLocal","SleepStartTime","SleepStartLocal","sleep_start_time","sleep start","Bedtime")
     end=first_value(d,"sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime","sleepEndLocal","SleepEndTime","SleepEndLocal","sleep_end_time","wake_time","WakeTime","sleep end","Wake up")
-    latency=first_value(d,"sleepLatencySecs","sleepLatency","timeToFallAsleepSecs","TimeToFallAsleep")
+    latency=first_value(d,"sleepLatencySecs","sleepLatency","timeToFallAsleepSecs","TimeToFallAsleep","latencySecs","sleepLatencySeconds")
+    latency_estimated=False
+    if latency is None and sleep is not None and in_bed is not None:
+        # TIB y TST se almacenan en segundos; la mitad del tiempo despierto
+        # dentro de la ventana en cama estima la latencia en segundos.
+        try:
+            tib_seconds=float(in_bed)
+            tst_seconds=float(sleep)
+            if math.isfinite(tib_seconds) and math.isfinite(tst_seconds) and tib_seconds > 0 and tst_seconds >= 0:
+                latency=max(0,round((tib_seconds-tst_seconds)/2))
+                latency_estimated=True
+        except (TypeError,ValueError,OverflowError):
+            latency=None
     # Copia de fuente completa: no se descartan campos futuros/custom de la API.
     wellness_detail.append({
         "date":day,"ctl":rounded(number(d,"ctl")),"atl":rounded(number(d,"atl")),
@@ -951,7 +965,9 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
         "lightSecs":rounded(as_seconds(light),0),"awakeSecs":rounded(as_seconds(awake),0),
         "timeInBedSecs":rounded(as_seconds(in_bed),0),"sleepStart":start,"sleepEnd":end,
         "sleepEfficiency":rounded(float(efficiency),3) if efficiency is not None else None,
-        "sleepLatencySecs":rounded(as_seconds(latency),0),"respiration":rounded(number(d,"respiration","respiratoryRate","respirationRate","rr"),1),
+        "sleepLatencySecs":rounded(as_seconds(latency),0),
+        "sleepLatencyEstimated":latency_estimated,
+        "respiration":rounded(number(d,"respiration","respiratoryRate","respirationRate","rr"),1),
         "spO2":rounded(number(d,"spO2"),1),"vo2max":rounded(number(d,"vo2max")),
         "steps":number(d,"steps"),"weight":rounded(number(d,"weight")),
         "recoveryScore":rounded(number(d,"readiness","recoveryScore")),
