@@ -587,57 +587,112 @@ def weekly_sessions(kind, ftp=None):
     }
 
 def build_weekly_plan(wellness_rows, today):
-    """Clasifica la semana con Form (TSB), tendencia de VFC y sueño."""
+    """Clasifica la semana con Form (TSB) y una señal aguda combinada de VFC+sueño."""
     rows={r[0]:r for r in wellness_rows if r and r[0] <= today.isoformat()}
     usable=[rows[k] for k in sorted(rows)]
     latest=next((r for r in reversed(usable) if r[1] is not None and r[2] is not None),None)
     form=round(float(latest[1])-float(latest[2]),1) if latest else None
+
     def vals_between(start, end, index):
-        return [r[index] for day,r in rows.items() if start <= datetime.date.fromisoformat(day) <= end and r[index] is not None]
-    last_start=today-datetime.timedelta(days=6); prev_start=today-datetime.timedelta(days=13); prev_end=today-datetime.timedelta(days=7)
-    hrv_recent_values=vals_between(last_start,today,4); hrv_previous_values=vals_between(prev_start,prev_end,4)
-    sleep_recent_values=vals_between(last_start,today,5); sleep_previous_values=vals_between(prev_start,prev_end,5)
-    hrv7=mean_or_none(hrv_recent_values); hrv_prev=mean_or_none(hrv_previous_values)
-    sleep7=mean_or_none(sleep_recent_values); sleep_prev=mean_or_none(sleep_previous_values)
-    # Exige al menos tres registros por bloque para comparar VFC y cuatro
-    # noches para considerar que la media de sueño representa la semana.
-    hrv_change=round((hrv7/hrv_prev-1)*100,1) if len(hrv_recent_values)>=3 and len(hrv_previous_values)>=3 and hrv7 is not None and hrv_prev not in (None,0) else None
-    sleep_change=round(sleep7-sleep_prev,2) if len(sleep_recent_values)>=4 and len(sleep_previous_values)>=4 and sleep7 is not None and sleep_prev is not None else None
-    hrv_drop=hrv_change is not None and hrv_change <= -5.0
-    sleep_low=len(sleep_recent_values)>=4 and sleep7 is not None and sleep7 < 6.5
-    sleep_drop=sleep_change is not None and sleep_change <= -0.75
+        return [r[index] for day,r in rows.items()
+                if start <= datetime.date.fromisoformat(day) <= end and r[index] is not None]
+
+    last_start=today-datetime.timedelta(days=6)
+    prev_start=today-datetime.timedelta(days=13)
+    prev_end=today-datetime.timedelta(days=7)
+    hrv_recent_values=vals_between(last_start,today,4)
+    hrv_previous_values=vals_between(prev_start,prev_end,4)
+    sleep_recent_values=vals_between(last_start,today,5)
+
+    hrv7=mean_or_none(hrv_recent_values)
+    hrv_prev=mean_or_none(hrv_previous_values)
+    sleep7=mean_or_none(sleep_recent_values)
+
+    # Se requieren al menos tres mediciones en cada bloque para comparar VFC.
+    hrv_change=round((hrv7/hrv_prev-1)*100,1) if (
+        len(hrv_recent_values)>=3 and len(hrv_previous_values)>=3
+        and hrv7 is not None and hrv_prev not in (None,0)
+    ) else None
+
+    # Solo se considera una alerta roja fisiológica si coinciden una caída
+    # muy marcada de VFC (>=10 %) y una media reciente de sueño <5,5 h.
+    sharp_hrv_drop=hrv_change is not None and hrv_change <= -10.0
+    very_short_sleep=(len(sleep_recent_values)>=3 and sleep7 is not None and sleep7 < 5.5)
+    acute_recovery_flag=sharp_hrv_drop and very_short_sleep
+
     recovery_flags=[]
-    if hrv_drop: recovery_flags.append(f"la VFC media de 7 días ha caído {abs(hrv_change):.1f} % frente a los 7 días previos")
-    if sleep_low: recovery_flags.append(f"el sueño medio de 7 días es de {sleep7:.2f} h, por debajo de 6,5 h")
-    elif sleep_drop: recovery_flags.append(f"el sueño medio ha bajado {abs(sleep_change):.2f} h frente a la semana previa")
+    if sharp_hrv_drop:
+        recovery_flags.append(f"la VFC media ha caído {abs(hrv_change):.1f} %")
+    if very_short_sleep:
+        recovery_flags.append(f"el sueño medio reciente es de {sleep7:.2f} h, inferior a 5,5 h")
+
     if form is None:
-        kind="estandar"; reason="No hay un Form (CTL y ATL) válido reciente; se usa una semana estándar prudente."
-    elif form < -22 or hrv_drop or sleep_low or sleep_drop:
+        kind="estandar"
+        reason="No hay un Form (CTL y ATL) válido reciente; se mantiene una semana estándar."
+    elif form < -25 or acute_recovery_flag:
         kind="descarga"
         parts=[]
-        if form < -22: parts.append(f"Form {form:.1f}, inferior a −22")
-        parts.extend(recovery_flags)
-        reason="Semana de asimilación porque "+"; ".join(parts)+"."
-    elif form > -10 and hrv_change is not None and not hrv_drop and len(sleep_recent_values)>=4 and sleep7 is not None and sleep7 >= 6.5:
-        kind="carga"; reason=f"Form {form:.1f} superior a −10, VFC sin caída significativa"+(f" y sueño medio de {sleep7:.2f} h" if sleep7 is not None else "")+"."
+        if form < -25:
+            parts.append(f"Form {form:.1f}, inferior a −25")
+        if acute_recovery_flag:
+            parts.extend(recovery_flags)
+        reason="Semana de recuperación porque "+"; ".join(parts)+"."
+    elif form > -10:
+        kind="carga"
+        reason=f"Form {form:.1f} superior a −10; se mantiene la semana de carga."
     else:
         kind="estandar"
-        if form > -10 and (hrv_change is None or len(sleep_recent_values)<4 or sleep7 is None):
-            reason=f"Form {form:.1f} favorable, pero faltan datos suficientes de VFC o sueño para confirmar una recuperación completa; se mantiene una semana estándar."
-        else:
-            reason=f"Form {form:.1f} dentro de la zona de trabajo; se mantienen intensidades controladas."
-    metrics={"form":form,"ctl":latest[1] if latest else None,"atl":latest[2] if latest else None,"hrv7":hrv7,"hrvPrev7":hrv_prev,"hrvChangePct":hrv_change,"sleep7":sleep7,"sleepPrev7":sleep_prev,"sleepChange":sleep_change,"hrvDrop":hrv_drop,"sleepLow":sleep_low,"sleepDrop":sleep_drop,"hrvSamples7":len(hrv_recent_values),"hrvSamplesPrev7":len(hrv_previous_values),"sleepSamples7":len(sleep_recent_values),"sleepSamplesPrev7":len(sleep_previous_values),"generatedAt":today.isoformat()}
+        reason=f"Form {form:.1f} entre −25 y −10; se mantiene la semana estándar."
+
+    metrics={
+        "form":form,
+        "ctl":latest[1] if latest else None,
+        "atl":latest[2] if latest else None,
+        "hrv7":hrv7,
+        "hrvPrev7":hrv_prev,
+        "hrvChangePct":hrv_change,
+        "sleep7":sleep7,
+        "hrvDrop":sharp_hrv_drop,
+        "sleepVeryLow":very_short_sleep,
+        "acuteRecoveryFlag":acute_recovery_flag,
+        "hrvSamples7":len(hrv_recent_values),
+        "hrvSamplesPrev7":len(hrv_previous_values),
+        "sleepSamples7":len(sleep_recent_values),
+        "generatedAt":today.isoformat()
+    }
+
     monday=today-datetime.timedelta(days=today.weekday())
     weeks=[]
     for offset in (0,7):
-        start=monday+datetime.timedelta(days=offset); end=start+datetime.timedelta(days=6)
+        start=monday+datetime.timedelta(days=offset)
+        end=start+datetime.timedelta(days=6)
         template=weekly_sessions(kind)
         days={}
         for dow,items in template.items():
             date=(start+datetime.timedelta(days=dow)).isoformat()
             days[date]=items
-        weeks.append({"inicio":start.isoformat(),"fin":end.isoformat(),"tipo":kind,"etiqueta":{"carga":"Semana de Carga","estandar":"Semana Estándar","descarga":"Semana de Descarga"}[kind],"provisional":bool(offset),"motivo":reason if not offset else reason+" La semana siguiente es provisional y se recalculará con los nuevos datos de recuperación.","metricas":metrics,"dias":days})
-    return {"generado":today.isoformat(),"semanas":weeks,"criterios":{"formCarga":"> −10","formEstandar":"−22 a −10","formDescarga":"< −22","caidaVFC":"media 7 días al menos 5 % inferior a los 7 días previos","suenoBajo":"media de 7 días inferior a 6,5 h","caidaSueno":"media de 7 días al menos 0,75 h inferior a los 7 días previos"}}
+        weeks.append({
+            "inicio":start.isoformat(),
+            "fin":end.isoformat(),
+            "tipo":kind,
+            "etiqueta":{"carga":"Semana de Carga","estandar":"Semana Estándar","descarga":"Semana de Descarga"}[kind],
+            "provisional":bool(offset),
+            "motivo":reason if not offset else reason+" La semana siguiente es provisional y se recalculará con los nuevos datos.",
+            "metricas":metrics,
+            "dias":days
+        })
+
+    return {
+        "generado":today.isoformat(),
+        "semanas":weeks,
+        "criterios":{
+            "formCarga":"> −10",
+            "formEstandar":"−25 a −10",
+            "formDescarga":"< −25",
+            "caidaVFC":"caída media de 7 días de al menos un 10 %, solo activa descarga si coincide con sueño medio <5,5 h",
+            "suenoMuyBajo":"media reciente inferior a 5,5 h"
+        }
+    }
 
 
 def parse_workout_structure(description):

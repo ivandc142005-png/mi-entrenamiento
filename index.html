@@ -354,8 +354,40 @@ function whoopDecision(f){
   if(!Array.isArray(rows))return null;
   const result=rows.find(x=>x&&x.date===f);
   if(!result||result.recovery==null||!Number.isFinite(Number(result.recovery)))return null;
-  const score=Number(result.recovery),n=score>=67?1:score>=34?2:3;
-  return{score,n,zone:n===1?"Verde":n===2?"Amarillo":"Rojo",sim:result};
+
+  const score=Number(result.recovery);
+  const dayRows=W.filter(x=>x&&x.f&&x.f<=f).sort((a,b)=>String(a.f).localeCompare(String(b.f)));
+  const day=dayRows.find(x=>x.f===f)||dayRows[dayRows.length-1]||{};
+  const ctl=Number(day.ctl),atl=Number(day.atl);
+  const form=Number.isFinite(ctl)&&Number.isFinite(atl)?ctl-atl:null;
+
+  // Compara la VFC media de los últimos 7 días con los 7 anteriores.
+  const meanHRV=items=>{
+    const values=items.map(x=>Number(x.hrv)).filter(x=>Number.isFinite(x)&&x>0);
+    return values.length>=3?values.reduce((a,b)=>a+b,0)/values.length:null;
+  };
+  const recent=dayRows.filter(x=>x.f>=addD(f,-6));
+  const previous=dayRows.filter(x=>x.f>=addD(f,-13)&&x.f<=addD(f,-7));
+  const hrvRecent=meanHRV(recent),hrvPrevious=meanHRV(previous);
+  const hrvChange=hrvRecent!=null&&hrvPrevious!=null&&hrvPrevious>0
+    ?(hrvRecent/hrvPrevious-1)*100:null;
+  const sleepHours=Number(day.sue);
+  const sharpHrvDrop=hrvChange!=null&&hrvChange<=-10;
+  const veryShortSleep=Number.isFinite(sleepHours)&&sleepHours<5.5;
+  const acuteRed=sharpHrvDrop&&veryShortSleep;
+
+  // Verde desde 55 %, salvo Form claramente inferior a -25.
+  // El rojo queda reservado a recuperación <35 % o señal aguda combinada.
+  let n;
+  if(score<35||acuteRed)n=3;
+  else if(score>=55&&(form==null||form>=-25))n=1;
+  else n=2;
+
+  return{
+    score,n,
+    zone:n===1?"Verde":n===2?"Amarillo":"Rojo",
+    sim:result,form,hrvChange,sleepHours,acuteRed
+  };
 }
 function recoveryAdvice(f,decision){
   const s=sesion(f),n=decision.n,planned=planDia(f);
@@ -506,7 +538,7 @@ function wellnessDashboard(){
   if(!last)return `<div class="warn">No hay datos de sueño y recuperación. Ejecuta actualizar.py para descargar wellness.</div>`;
   const selected=whoopDecision(DS),today=selected?selected.sim:null;
   const recovery=today?today.recovery:null,sleep=today?today.sleep:null,strain=today?today.strain:null;
-  const recoveryColor=recovery==null?"#9aa3b8":recovery>=67?"#30D158":recovery>=34?"#FFCC00":"#FF453A";
+  const recoveryColor=recovery==null?"#9aa3b8":recovery>=55?"#30D158":recovery>=35?"#FFCC00":"#FF453A";
   const dailyLoad=Number(today&&today.load)||0;
   return `<div class="k" style="text-align:center;margin:-4px 0 8px;text-transform:capitalize">${fL(DS)}</div><div class="recovery-head">${ringCard("Sueño",sleep,"#5E8BFF","",true)}${ringCard("Recuperación",recovery,recoveryColor,"",true,"recovery")}${ringCard("Esfuerzo / Strain",strain==null?null:strain/21*100,"#FF9F0A",strain==null?"Sin datos":`${strain.toFixed(1)} / 21 · carga ${dailyLoad.toFixed(0)}`)}</div><div style="display:flex;justify-content:flex-end;margin:-10px 0 14px"><button type="button" class="token-link" data-whoop-settings>⚙ Calibrar motor</button></div><div class="wellness-section-title">Health monitor · últimos 14 días</div><div class="bio-grid">${biomarkerCard("VFC","hrv","ms","#a78bfa",false,1)}${biomarkerCard("Pulso en reposo","rhr","ppm","#ff8b67",true,0)}${biomarkerCard("Frecuencia respiratoria","respiration","rpm","#48b8d5",true,1)}${biomarkerCard("VO₂ máx.","vo2","ml/kg/min","#54c99b",false,1)}</div>`;
 }
