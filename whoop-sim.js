@@ -1,3 +1,4 @@
+
 /* Motor matemático de recuperación y sueño. JavaScript puro, sin módulos ni dependencias. */
 (function (global) {
   'use strict';
@@ -14,7 +15,7 @@
       sleep: 0.15
     },
 
-    recoveryBias: 0.25,
+    recoveryBias: 0.45,
 
     sleepBaseMin: 465,
     strainKappa: 3.5,
@@ -210,7 +211,15 @@
         global.localStorage.getItem('whoopSimConfig');
 
       if (raw) {
-        setConfig(JSON.parse(raw));
+        const saved = JSON.parse(raw);
+
+        // Migra el sesgo por defecto anterior; conserva cualquier valor
+        // personalizado distinto de 0.25 que el usuario haya configurado.
+        if (saved && Number(saved.recoveryBias) === 0.25) {
+          saved.recoveryBias = DEFAULTS.recoveryBias;
+        }
+
+        setConfig(saved);
       }
     } catch (_) {}
 
@@ -777,3 +786,4 @@
   loadConfig();
 
 })(window);
+
