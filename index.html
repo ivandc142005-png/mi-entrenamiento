@@ -528,11 +528,110 @@ function sleepDetailHtml(last,history){last=asObject(last);history=asArray(histo
  const scoreState=score==null?"Sin datos":score>=70?"Rango normal":"Por debajo de lo habitual",durationState=secs==null?"Sin datos":secs>=7*3600&&secs<=9*3600?"Rango normal":secs<7*3600?"Por debajo de lo habitual":"Exceso",bedtimeState=curBed==null?"Sin datos":curBed>=21*60+30&&curBed<=23*60+30?"Rango normal":"Antes de lo normal",wakeState=curWake==null?"Sin datos":curWake>=6*60&&curWake<=9*60?"Rango normal":"Fuera de lo habitual";
  const pair=(label,value)=>`<div class="sleep-summary-box"><div class="label">${label}</div><div class="value">${value}</div></div>`;
  return `<div class="sleep-detail-head"><h1>Sueño</h1><div class="sleep-detail-date">${fL(last.f||HOY)}</div>${crearAnilloCircular(score==null?null:clampUI(score),160,9,"#5E8BFF","Calidad",{valor:score==null?"—":Math.round(score)+"%",clase:"sleep-quality-ring",fondo:"#343c56",colorTexto:"#fff",ariaLabel:"Calidad del sueño "+(score==null?"sin datos":Math.round(score)+" por ciento")})}</div><div class="sleep-summary-pair">${pair("Tiempo en la cama",fmtSleep(bed))}${pair("Duración del sueño",fmtSleep(secs))}</div><div class="sleep-insight"><b>${insightTitle}</b><p>${insightText}</p></div><div class="sleep-trends-title">Tendencias · últimos 14 días</div>${trendCard("Puntuación del Sueño",scoreVals,score,"%",70,100,x=>`${Math.round(x)} %`,scoreState)}${trendCard("Duración del sueño",durationVals,secs,"",7*3600,9*3600,fmtMin,durationState)}${trendCard("Sueño MOR / REM",remVals,rem,"",1.5*3600,2.5*3600,fmtMin)}${trendCard("Sueño profundo",deepVals,deep,"",45*60,110*60,fmtMin)}${trendCard("Balance de sueño",bal,bal[bal.length-1],"",-2*3600,2*3600,x=>`${x>=0?"+":"−"}${fmtSleep(Math.abs(x))}`,bal[bal.length-1]>2*3600?"Exceso":bal[bal.length-1]<-2*3600?"Déficit":"Rango normal")}${trendCard("Hora de dormir",bedtimeVals,curBed,"",21*60+30,23*60+30,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,bedtimeState)}${trendCard("Hora de despertar",wakeVals,curWake,"",6*60,9*60,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,wakeState)}${hasAnyBed?trendCard("Tiempo en dormirse",latVals,latencyMinutes(last)," min",0,20,x=>`${Math.round(x)} min`):trendCard(fallbackMetric.title,fallbackMetric.values,fallbackMetric.current,"%",fallbackMetric.low,fallbackMetric.high,x=>`${Math.round(x)} %`)}<div class="sleep-engine-breakdown"><h2>Desglose del motor</h2><div class="engine-metrics"><div><span>Necesidad total</span><b>${sim.need?Math.round(sim.need.total)+' min':'—'}</b></div><div><span>Base</span><b>${sim.need?Math.round(sim.need.base)+' min':'—'}</b></div><div><span>Extra por entreno</span><b>${sim.need?'+'+Math.round(sim.need.training)+' min':'—'}</b></div><div><span>Deuda acumulada</span><b>${sim.need?'+'+Math.round(sim.need.debt)+' min':'—'}</b></div></div>${[['Horas frente a necesidad (H)',sim.components?.H],['Eficiencia (E)',sim.components?.E],['Consistencia (C)',sim.components?.C]].map(([label,v])=>`<div class="engine-bar-row"><span>${label}</span><b>${v==null?'—':Math.round(v*100)+'%'}</b><i><em style="width:${v==null?0:clampUI(v*100)}%"></em></i></div>`).join('')}</div><div class="bio-foot">Bandas orientativas de referencia; no son rangos clínicos. Los datos no proporcionados por intervals.icu se muestran como —.</div>`}
-function openRecoveryDetail(){const history=asArray(W).filter(x=>x&&x.f&&x.f<=DS),last=history.find(x=>x.f===DS);if(!last)return;const sim=WhoopSim.compute(W,A).find(x=>x.date===DS);if(!sim)return;const names={hrv:'VFC (ln rMSSD)',rhr:'Pulso en reposo',rr:'Frecuencia respiratoria',sleep:'Sueño'};const rows=Object.entries(sim.contributions||{}).map(([k,v])=>`<div class="engine-bar-row"><span>${names[k]||k} · z ${sim.z[k]==null?'—':sim.z[k].toFixed(2)}</span><b>${v==null?'—':(v>=0?'+':'')+v.toFixed(3)}</b><i><em style="width:${v==null?0:Math.min(100,Math.abs(v)*35)}%;background:${v!=null&&v<0?'#FF453A':'#30D158'}"></em></i></div>`).join('');const dc=document.getElementById('dc'),dr=document.getElementById('dr');if(!dc||!dr)return;dc.innerHTML=`<h1>Recuperación</h1><p class="k">${fL(last.f)} · ${sim.recovery==null?'—':sim.recovery.toFixed(1)+' %'}</p><div class="sleep-engine-breakdown"><h2>Aportación de cada variable</h2>${rows||'<p class="k">Sin variables suficientes.</p>'}<p class="bio-foot">Z positivo favorece la recuperación; z negativo la reduce. Los valores son contribuciones ponderadas antes del mapeo normal.</p></div><button type="button" class="token-link" data-whoop-settings>⚙ Calibrar motor</button>`;dr.scrollTop=0;document.body.classList.add('open')}
-function whoopSettingsHtml(){const c=WhoopSim.getConfig();const fields=[['sleepBaseMin','Necesidad base (min)',300,720,1],['strainKappa','Minutos extra por punto de strain',0,10,.1],['recoveryBias','Sesgo recuperación (b)',-1,1,.05],['recoveryWeights.hrv','Peso VFC',0,1,.01],['recoveryWeights.rhr','Peso pulso reposo',0,1,.01],['recoveryWeights.rr','Peso respiración',0,1,.01],['recoveryWeights.sleep','Peso sueño en recuperación',0,1,.01],['sleepWeights.hours','Peso horas / necesidad',0,1,.01],['sleepWeights.efficiency','Peso eficiencia',0,1,.01],['sleepWeights.consistency','Peso consistencia',0,1,.01]];return `<h1>Calibración del motor</h1><p class="k">Los cambios se aplican al instante en los anillos. Guarda para conservarlos en este navegador.</p><div class="sleep-engine-breakdown">${fields.map(([key,label,min,max,step])=>{const v=key.includes('.')?c[key.split('.')[0]][key.split('.')[1]]:c[key];return `<label class="engine-setting"><span>${label}</span><input type="number" data-config="${key}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`}).join('')}<div style="display:flex;gap:8px;margin-top:14px"><button type="button" class="refresh-btn" data-config-save>Guardar</button><button type="button" class="token-link" data-config-reset>Restablecer</button></div><div class="bio-foot" id="whoop-save-status"></div></div>`}
-function openWhoopSettings(){const dc=document.getElementById('dc'),dr=document.getElementById('dr');if(!dc||!dr)return;dc.innerHTML=whoopSettingsHtml();dr.scrollTop=0;document.body.classList.add('open')}
-function updateWhoopConfigFromPanel(){const dc=document.getElementById('dc');if(!dc)return;const next=WhoopSim.getConfig();dc.querySelectorAll('[data-config]').forEach(input=>{const key=input.dataset.config,v=Number(input.value);if(!Number.isFinite(v))return;if(key.includes('.')){const [a,b]=key.split('.');next[a][b]=v}else next[key]=v});WhoopSim.setConfig(next);const section=document.getElementById('hoy');if(section){const scroll=section.scrollTop;section.innerHTML=hoyHtml();section.scrollTop=scroll}}
-function openSleepDetail(){const history=asArray(W).filter(x=>x&&x.f&&x.f<=DS),last=history.find(x=>x.f===DS);if(!last)return;const drawer=document.getElementById("dr"),content=document.getElementById("dc");if(!drawer||!content)return;Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});content.innerHTML=sleepDetailHtml(last,history);drawer.scrollTop=0;document.body.classList.add("open")}
+function recoveryEwmaBaseline(series, index, alpha=2/31){
+  const valid=asArray(series).slice(0,index).filter(v=>v!=null&&Number.isFinite(Number(v))).map(Number).slice(-30);
+  if(valid.length<3)return null;
+  let mu=valid[0],variance=0;
+  for(let i=1;i<valid.length;i++){
+    const delta=valid[i]-mu;
+    variance=(1-alpha)*(variance+alpha*delta*delta);
+    mu=(1-alpha)*mu+alpha*valid[i];
+  }
+  return {mean:mu,sd:Math.sqrt(Math.max(variance,1e-8))};
+}
+function recoveryTrendSvg(values, selectedIndex, low, high, color){
+  const a=asArray(values).map(v=>v==null||v===""||!Number.isFinite(Number(v))?null:Number(v));
+  const valid=a.map((v,i)=>v==null?null:{v,i}).filter(Boolean);
+  if(!valid.length)return '<div class="bio-foot">Sin datos suficientes</div>';
+  const all=valid.map(x=>x.v).concat([low,high].filter(Number.isFinite));
+  let mn=Math.min.apply(null,all),mx=Math.max.apply(null,all);
+  const pad=Math.max((mx-mn)*.18,Math.abs(mx)*.025,.5);mn-=pad;mx+=pad;
+  const x=i=>a.length<=1?90:i*180/(a.length-1);
+  const y=v=>45-(v-mn)/(mx-mn||1)*39;
+  const band=Number.isFinite(low)&&Number.isFinite(high)
+    ?`<rect class="normal-band" x="0" y="${Math.min(y(low),y(high)).toFixed(2)}" width="180" height="${Math.max(1,Math.abs(y(low)-y(high))).toFixed(2)}"/>`:"";
+  let segments=[],segment=[];
+  a.forEach((v,i)=>{if(v==null){if(segment.length)segments.push(segment);segment=[];}else segment.push(`${x(i).toFixed(2)},${y(v).toFixed(2)}`)});
+  if(segment.length)segments.push(segment);
+  const lines=segments.filter(s=>s.length>=2).map(s=>`<polyline class="trend-line" points="${s.join(" ")}" style="stroke:${color}"/>`).join("");
+  const selected=selectedIndex>=0&&selectedIndex<a.length&&a[selectedIndex]!=null
+    ?`<circle class="trend-dot" cx="${x(selectedIndex)}" cy="${y(a[selectedIndex])}" r="3.8" style="fill:${color};stroke:#fff;stroke-width:1.5"/>`:"";
+  return `<svg class="sleep-trend-chart" viewBox="0 0 180 50" preserveAspectRatio="none" role="img" aria-label="Tendencia de los últimos 14 días">${band}${lines}${selected}</svg>`;
+}
+function recoveryTrendCard(title,values,selectedIndex,unit,digits,color,lowerIsBetter,baselineSeries,baselineIndex){
+  const v=selectedIndex>=0?values[selectedIndex]:null;
+  const baseline=recoveryEwmaBaseline(baselineSeries||values,baselineIndex==null?selectedIndex:baselineIndex);
+  let state="Sin línea base suficiente",cls="neutral";
+  if(v!=null&&baseline){
+    const z=(Number(v)-baseline.mean)/(baseline.sd||1e-8);
+    if(Math.abs(z)<=1){state="Rango normal";cls="";}
+    else {state="Fuera de rango";cls="warn";}
+  }else if(v==null){state="Sin datos";cls="neutral";}
+  const low=baseline?baseline.mean-baseline.sd:null,high=baseline?baseline.mean+baseline.sd:null;
+  const formatted=v==null?"—":Number(v).toLocaleString("es-ES",{minimumFractionDigits:digits,maximumFractionDigits:digits})+` ${unit}`;
+  return `<div class="sleep-trend-card"><div><div class="sleep-trend-name">${title}</div><div class="sleep-trend-value">${formatted}</div><div class="sleep-trend-state ${cls}">● ${state}</div></div>${recoveryTrendSvg(values,selectedIndex,low,high,color)}</div>`;
+}
+function openRecoveryDetail(){
+  const history=asArray(W).filter(x=>x&&x.f&&x.f<=DS).sort((a,b)=>String(a.f).localeCompare(String(b.f)));
+  const last=history.find(x=>x&&x.f===DS)||history[history.length-1];
+  if(!last)return;
+  const simRows=window.WhoopSim&&typeof WhoopSim.compute==="function"?WhoopSim.compute(W,A):[];
+  const simList=Array.isArray(simRows)?simRows.filter(x=>x&&x.date):[];
+  const sim=simList.find(x=>x.date===last.f)||null;
+  if(!sim)return;
+  const selectedIndex=history.findIndex(x=>x&&x.f===last.f);
+  const selected14=history.slice(Math.max(0,selectedIndex-13),selectedIndex+1);
+  const dateIndex=selected14.findIndex(x=>x&&x.f===last.f);
+  const simByDate=new Map(simList.map(x=>[x.date,x]));
+  const metricValue=(row,key)=>{
+    if(!row)return null;
+    const raw=key==="rr"?(row.rr??row.respiration??row.respiratoryRate??row.respiratory_rate):row[key];
+    const n=raw==null||raw===""?null:Number(raw);
+    return n!=null&&Number.isFinite(n)?n:null;
+  };
+  const metricSeries=key=>selected14.map(row=>key==="recovery"?(simByDate.get(row.f)?.recovery??null):metricValue(row,key));
+  const hrvSeries=history.map(x=>metricValue(x,"hrv"));
+  const rhrSeries=history.map(x=>metricValue(x,"rhr"));
+  const hrvBase=recoveryEwmaBaseline(hrvSeries,selectedIndex);
+  const rhrBase=recoveryEwmaBaseline(rhrSeries,selectedIndex);
+  const hrv=metricValue(last,"hrv"),rhr=metricValue(last,"rhr");
+  const relative=(v,b)=>v==null||!b?null:(v-b.mean)/(b.sd||1e-8);
+  const hrvZ=relative(hrv,hrvBase),rhrZ=relative(rhr,rhrBase);
+  const hrvText=hrv==null?"No hay VFC registrada":hrvBase?`Tu VFC es ${hrvZ>=0?"un "+Math.abs(hrvZ).toFixed(1)+" σ superior":"un "+Math.abs(hrvZ).toFixed(1)+" σ inferior"} a tu media EWMA (${hrvBase.mean.toFixed(1)} ms)`:`Tu VFC es ${hrv.toFixed(1)} ms; aún no hay 3 registros previos para establecer una base EWMA.`;
+  const rhrText=rhr==null?"No hay FC en reposo registrada":rhrBase?`Tu FC en reposo está ${rhrZ<=0?"por debajo":"por encima"} de tu media EWMA (${rhrBase.mean.toFixed(1)} ppm)`:`Tu FC en reposo es ${rhr.toFixed(1)} ppm; aún no hay 3 registros previos para establecer una base EWMA.`;
+  const adverse=(hrvZ!=null&&hrvZ< -1)||(rhrZ!=null&&rhrZ>1);
+  const favorable=(hrvZ!=null&&hrvZ>1)||(rhrZ!=null&&rhrZ< -1);
+  let title="Cerca de lo habitual en ti";
+  if(adverse)title="Por debajo de tu base";
+  else if(favorable&&!(hrvZ!=null&&hrvZ< -1)&&!(rhrZ!=null&&rhrZ>1))title="Recuperación óptima";
+  let advice;
+  const score=Number(sim.recovery);
+  if(!Number.isFinite(score))advice="Prioriza las sensaciones y evita forzar si notas fatiga.";
+  else if(score>=55)advice="Si te encuentras bien, puedes mantener el entrenamiento previsto; reserva la máxima intensidad para cuando también te notes fresco.";
+  else if(score>=35)advice="Mantén el movimiento, pero reduce un punto la intensidad y evita convertir la sesión en un esfuerzo máximo.";
+  else advice="Prioriza descanso o recuperación activa y reevalúa cómo te encuentras antes de entrenar fuerte.";
+  const insight=`${hrvText}. ${rhrText}. ${advice}`;
+  const recoveryColor=score>=55?"#30D158":score>=35?"#FFCC00":"#FF453A";
+  const fmt=(v,d=1)=>v==null?"—":Number(v).toLocaleString("es-ES",{minimumFractionDigits:d,maximumFractionDigits:d});
+  const pair=(label,value)=>`<div class="sleep-summary-box"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+  const recoveryValues=metricSeries("recovery");
+  const hrvValues=metricSeries("hrv");
+  const rhrValues=metricSeries("rhr");
+  const rrValues=metricSeries("rr");
+  const fullRecoveryValues=history.map(x=>simByDate.get(x.f)?.recovery??null);
+  const fullRrValues=history.map(x=>metricValue(x,"rr"));
+  const cards=[
+    recoveryTrendCard("Puntuación de Recuperación",recoveryValues,dateIndex,"%",0,recoveryColor,false,fullRecoveryValues,selectedIndex),
+    recoveryTrendCard("VFC en reposo",hrvValues,dateIndex,"ms",1,"#30D158",false,hrvSeries,selectedIndex),
+    recoveryTrendCard("FC en reposo",rhrValues,dateIndex,"ppm",1,"#30D158",true,rhrSeries,selectedIndex),
+    recoveryTrendCard("Frecuencia respiratoria",rrValues,dateIndex,"rpm",1,"#30D158",true,fullRrValues,selectedIndex)
+  ].join("");
+  const dc=document.getElementById("dc"),dr=document.getElementById("dr");
+  if(!dc||!dr)return;
+  dc.innerHTML=`<div class="sleep-detail-head"><h1>Recuperación</h1><div class="sleep-detail-date">${last.f===HOY?"Hoy, "+dt(last.f).toLocaleDateString("es-ES",{day:"numeric",month:"long"}):fL(last.f)}</div>${crearAnilloCircular(Number.isFinite(score)?score:null,160,9,recoveryColor,"Recuperado",{valor:Number.isFinite(score)?Math.round(score)+"%":"—",clase:"sleep-quality-ring",fondo:"#343c56",colorTexto:"#fff",ariaLabel:"Recuperación "+(Number.isFinite(score)?Math.round(score)+" por ciento":"sin datos")})}</div><div class="sleep-summary-pair">${pair("VFC en reposo",hrv==null?"—":fmt(hrv,1)+" ms")}${pair("FC en reposo",rhr==null?"—":fmt(rhr,1)+" ppm")}</div><div class="sleep-insight"><b>${title}</b><p>${insight}</p></div><div class="sleep-trends-title">Tendencias · últimos 14 días</div>${cards}<button type="button" class="token-link" data-whoop-settings>⚙ Calibrar motor</button>`;
+  dr.scrollTop=0;
+  if(document.body)document.body.classList.add("open");
+}
 function wellnessDashboard(){
   const history=asArray(W).filter(x=>x&&x.f&&x.f<=HOY),last=history[history.length-1];
   if(!last)return `<div class="warn">No hay datos de sueño y recuperación. Ejecuta actualizar.py para descargar wellness.</div>`;
