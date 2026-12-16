@@ -1688,7 +1688,7 @@ def _generate_post_workout_comment(context):
         raise RuntimeError("No está definida GEMINI_API_KEY.")
     system_prompt = """Eres el entrenador personal de Iván. Redacta un análisis post-entrenamiento en español, cercano, directo y técnicamente riguroso.
 Devuelve exclusivamente un comentario de 3-4 frases y 60-80 palabras; no uses títulos, listas ni emojis.
-Evalúa la intensidad real y contrástala con el objetivo del día. Detecta expresamente si un rodaje o fondo que debía ser Z2 acabó en Z3 o más alto, usando el tiempo en zonas y los datos disponibles. Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
+Evalúa la intensidad real y compárala con plan_entrenamiento_del_dia cuando esté disponible; contrástala con el objetivo del día. Detecta expresamente si un rodaje o fondo que debía ser Z2 acabó en Z3 o más alto, usando el tiempo en zonas y los datos disponibles. Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
 Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-165 W y 138-143 bpm; fondo largo 145-160 W y pulso <145 bpm. FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Vigilar el gemelo. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
 No inventes datos, no afirmes que una métrica falta si sí aparece y no confundas datos no registrados con valores cero. Si la actividad es gimnasio, comenta los ejercicios, series y cargas detectados sin inventar el esfuerzo."""
     payload = {
@@ -1720,21 +1720,8 @@ No inventes datos, no afirmes que una métrica falta si sí aparece y no confund
 
 
 def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, today):
-    """Analiza solo actividades nuevas de los últimos tres días y sincroniza el comentario."""
-    old_source = DATA_FILE.read_text(encoding="utf-8") if DATA_FILE.exists() else ""
-    old_rows = _read_js_array_property(old_source, "act")
-    old_by_id = {}
-    old_by_signature = {}
-    for row in old_rows:
-        if not isinstance(row, list) or len(row) < 16 or not safe_text(row[15]):
-            continue
-        comment = safe_text(row[15])
-        if len(row) > 16 and row[16] is not None:
-            old_by_id[str(row[16])] = comment
-        if len(row) > 4:
-            old_by_signature[(safe_text(row[0]), safe_text(row[1]), int(number({"v": row[4]}, "v", default=0) or 0))] = comment
-
+                                   coach_streams, wellness_detail, today, weekly_plan):
+    """Analiza actividades aeróbicas de los últimos tres días usando intervals.icu como fuente de verdad."""
     wellness_by_date = {row.get("date"): row for row in wellness_detail if row.get("date")}
     cutoff = (today - datetime.timedelta(days=2)).isoformat()
     analysed = 0
@@ -1744,8 +1731,15 @@ def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
         if not day or day < cutoff or day > today.isoformat():
             continue
         kind = safe_text(activity.get("type"))
+        normalized_kind = kind.lower().replace("_", "").replace(" ", "")
+        # Excluir cualquier sesión de fuerza/gimnasio, aunque el proveedor use
+        # una variante distinta del nombre del tipo de actividad.
+        if (kind in ("WeightTraining", "StrengthTraining", "Workout", "Gym", "Weightlifting")
+                or "strength" in normalized_kind or "weight" in normalized_kind
+                or "gym" in normalized_kind or "crossfit" in normalized_kind):
+            continue
         if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide",
-                        "IndoorRide", "Run", "TrailRun", "VirtualRun", "WeightTraining", "Workout"):
+                        "IndoorRide", "Run", "TrailRun", "VirtualRun"):
             continue
         activity_id = activity.get("id")
         if activity_id is None:
@@ -1759,34 +1753,51 @@ def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
             print(f"Aviso: no se pudo leer el detalle de {activity_id} para Coach IA: {exc}", file=sys.stderr)
             detail = activity
         merged = {**activity, **detail}
-        description = safe_text(
-            merged.get("description") or merged.get("icu_athlete_notes")
-            or merged.get("athlete_notes") or merged.get("notes")
-        )
+        # Solo la descripción actual de intervals.icu decide si el comentario existe.
+        # No se consultan notas alternativas ni comentarios históricos de datos.js.
+        description = safe_text(merged.get("description"))
         activity_name = safe_text(merged.get("name")) or "Actividad"
-        original_description = re.split(r"(?:🤖\s*)?\[Coach IA\]\s*:", description, maxsplit=1, flags=re.I)[0].rstrip()
+        original_description = re.split(
+            r"(?:🤖\s*)?\[Coach IA\]\s*:", description,
+            maxsplit=1, flags=re.I
+        )[0].rstrip()
         if original_description:
             notes[f"{day}|{activity_name}"] = original_description
-        comment = _coach_comment_from_description(description)
-        if comment:
+
+        has_coach_marker = re.search(r"\[Coach IA\]", description, re.I) is not None
+        comment = _coach_comment_from_description(description) if has_coach_marker else ""
+        if has_coach_marker:
             reused += 1
         else:
-            row = activity_rows_by_id.get(activity_id)
-            signature = (day, activity_type(kind), int(number(merged, "moving_time", default=0) or 0))
-            comment = old_by_id.get(activity_id) or old_by_signature.get(signature) or ""
-            if comment:
-                reused += 1
-            else:
-                try:
-                    context = _coach_activity_payload(
-                        merged, coach_streams.get(activity_id, {}),
-                        wellness_by_date.get(day), description
-                    )
-                    comment = _generate_post_workout_comment(context)
-                    analysed += 1
-                except Exception as exc:
-                    print(f"Aviso: no se pudo generar Coach IA para {activity_id}: {exc}", file=sys.stderr)
-                    comment = ""
+            try:
+                context = _coach_activity_payload(
+                    merged, coach_streams.get(activity_id, {}),
+                    wellness_by_date.get(day), description
+                )
+                # Añadir el entrenamiento previsto para comparar objetivo y ejecución real.
+                sport_code = "C" if kind in ("Run", "TrailRun", "VirtualRun") else "B"
+                day_plan = []
+                for week in weekly_plan.get("semanas", []):
+                    if week.get("inicio", "") <= day <= week.get("fin", ""):
+                        day_plan = week.get("dias", {}).get(day, [])
+                        break
+                matching_plan = [
+                    {
+                        "titulo": session.get("titulo"),
+                        "duracion": session.get("duracion"),
+                        "intensidad": session.get("intensidad"),
+                        "descripcion": session.get("descripcion_editor") or session.get("descripcion"),
+                        "carga_estimada": session.get("carga_estimada")
+                    }
+                    for session in day_plan
+                    if session.get("deporte") == sport_code
+                ]
+                context["plan_entrenamiento_del_dia"] = matching_plan or None
+                comment = _generate_post_workout_comment(context)
+                analysed += 1
+            except Exception as exc:
+                print(f"Aviso: no se pudo generar Coach IA para {activity_id}: {exc}", file=sys.stderr)
+                comment = ""
 
         if comment:
             # La descripción original se conserva íntegra; solo se añade el bloque IA si aún no existe.
@@ -1816,7 +1827,7 @@ calendar_sync=sync_weekly_plan(plan_semanal,now)
 plan_catalog, plan_links = build_training_links(activities, act_rows, plan_semanal, oldest, now)
 
 generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, now)
+                                   coach_streams, wellness_detail, now, plan_semanal)
 
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
