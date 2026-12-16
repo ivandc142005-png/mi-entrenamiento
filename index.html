@@ -43,7 +43,6 @@ section{display:none}section.on{display:block}
 .pill{display:inline-block;padding:4px 14px;border-radius:99px;font-weight:700;font-size:12px;color:#06120d;letter-spacing:.04em;text-transform:uppercase}
 .hero h3{font-size:34px;margin:8px 0 4px;letter-spacing:-.035em;line-height:1.1}.hero .plan{color:var(--s);font-weight:600}
 .coach{margin-top:18px;display:grid;gap:10px;color:var(--t);opacity:.92}.coach p{margin:0}
-.coach-ai-card{margin-top:12px;padding:13px 15px;border:1px solid color-mix(in srgb,var(--p) 28%,var(--bd));border-radius:15px;background:linear-gradient(135deg,color-mix(in srgb,var(--p) 9%,var(--c2)),var(--c2));font-size:13px;line-height:1.55}.coach-ai-head{display:flex;align-items:center;gap:7px;margin-bottom:6px;color:var(--p);font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}.coach-ai-icon{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:7px;background:color-mix(in srgb,var(--p) 17%,transparent);font-size:12px}
 .verd{margin-top:16px;padding:14px 16px;border-radius:16px;font-weight:600;background:color-mix(in srgb,var(--vc) 14%,var(--c2));border:1px solid color-mix(in srgb,var(--vc) 35%,transparent)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .chip{background:var(--c2);border-radius:11px;padding:6px 11px;font-size:13px;color:var(--s)}.chip b{color:var(--t)}
@@ -206,57 +205,7 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 .calibrar{display:flex;justify-content:flex-end;margin:-10px 0 8px}
 .fases-bar{display:flex;gap:2px;height:14px;border-radius:7px;overflow:hidden;margin:8px 0}.fases-bar i{min-width:2px}
 .fases-leg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:16px;font-size:11px}.fases-leg span{display:block;color:var(--s)}.fases-leg span i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}.fases-leg b{display:block;font-size:17px}.fases-leg small{color:var(--s)}
-.hm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.hm-card{background:var(--c2);border:1px solid var(--bd);border-radius:14px;padding:10px;min-width:0}.hm-card span,.hm-card>small{display:block;font-size:11px;color:var(--s)}.hm-card b{display:block;font-size:22px}.hm-card b small{font-size:11px;color:var(--s)}.hm-card em{display:block;font-style:normal;font-size:12px;font-weight:700;color:var(--s)}.hm-card em.ok{color:#30D158}.hm-card em.warn2{color:#FF9F0A}.hm-card em.bad{color:#FF453A}.hm-card svg.hm-spark{display:block;width:100%;height:30px;margin-top:6px;overflow:visible}
-
-/* Health Monitor · modal de biomarcadores */
-.hm-card{appearance:none;-webkit-appearance:none;width:100%;font:inherit;color:var(--t);text-align:left;cursor:pointer;transition:transform .16s,border-color .16s,background .16s;touch-action:manipulation}
-.hm-card:hover{border-color:color-mix(in srgb,var(--g) 48%,var(--bd));transform:translateY(-1px)}
-.hm-card:active{transform:scale(.985)}
-.hm-card:focus-visible{outline:2px solid var(--g);outline-offset:3px}
-#dr:has([data-health-detail]) #x{display:none}
-#dr:has([data-health-detail]){padding:0 20px 34px}
-.health-detail{--health-accent:#36d399;max-width:760px;margin:0 auto;padding:18px 0 8px}
-.health-head{display:grid;grid-template-columns:42px minmax(0,1fr) 42px;align-items:center;gap:8px;position:sticky;top:0;z-index:3;padding:2px 0 14px;background:linear-gradient(var(--bg) 82%,transparent)}
-.health-close{width:38px;height:38px;border:1px solid var(--bd);border-radius:50%;background:var(--c2);color:var(--t);font-size:23px;line-height:1;cursor:pointer}
-.health-title{margin:0!important;padding:0!important;text-align:center;font-size:17px!important;font-weight:780;letter-spacing:-.02em}
-.health-spacer{width:38px;height:38px}
-.health-pills{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.health-pills::-webkit-scrollbar{display:none}
-.health-pill{flex:none;border:1px solid var(--bd);border-radius:999px;background:var(--c2);color:var(--s);padding:9px 14px;font:inherit;font-size:12px;font-weight:700;white-space:nowrap;cursor:pointer}
-.health-pill.active{background:color-mix(in srgb,var(--g) 17%,var(--c));border-color:color-mix(in srgb,var(--g) 50%,var(--bd));color:var(--t)}
-.health-summary{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;padding:20px 4px 18px}
-.health-current{min-width:0}
-.health-number{font-size:clamp(34px,8vw,48px);font-weight:850;line-height:1.02;letter-spacing:-.055em;white-space:nowrap}
-.health-number small{font-size:15px;color:var(--s);font-weight:650;letter-spacing:0}
-.health-date{color:var(--s);font-size:13px;margin-top:7px;text-transform:capitalize}
-.health-state{text-align:right;flex:none;padding-bottom:3px}
-.health-state b{display:block;font-size:12px;font-weight:800;color:#30d158}
-.health-state b.out{color:#ffad45}
-.health-state span{display:block;font-size:11px;color:var(--s);margin-top:5px;white-space:nowrap}
-.health-chart-card{background:radial-gradient(130% 100% at 0 0,color-mix(in srgb,var(--g) 9%,transparent),transparent 70%),var(--c);border:1px solid var(--bd);border-radius:22px;padding:15px 10px 12px;box-shadow:var(--sh)}
-.health-chart-title{font-size:13px;font-weight:750;margin:0 6px 6px}
-.health-chart-sub{font-size:11px;color:var(--s);margin:0 6px 3px}
-.health-chart{width:100%;height:auto;display:block;overflow:visible;touch-action:pan-y}
-.health-chart .axis-label{fill:var(--s);font-size:11px}
-.health-chart .gridline{stroke:var(--l);stroke-width:1}
-.health-chart .mean-line{stroke:#30d158;stroke-width:1.4;stroke-dasharray:4 5;opacity:.95}
-.health-chart .mean-pill{fill:#174d38;stroke:#30d158;stroke-width:.7}
-.health-chart .mean-text{fill:#b8f5d5;font-size:11px;font-weight:750}
-.health-chart .normal-band{fill:#30d158;opacity:.12}
-.health-chart .trend-line{fill:none;stroke:#d9e2e8;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
-.health-chart .trend-point{fill:var(--c);stroke:#f5f7fa;stroke-width:1.8;cursor:pointer}
-.health-chart .trend-point.latest{fill:#30d158;stroke:#eafff3;stroke-width:2.5}
-.health-chart .point-hit{fill:transparent;stroke:transparent;cursor:pointer}
-.health-chart .point-hit:focus{stroke:#30d158;stroke-width:2}
-.health-period-nav{display:grid;grid-template-columns:38px minmax(0,1fr) 38px;align-items:center;gap:8px;margin:14px 0 0}
-.health-arrow{height:38px;border:1px solid var(--bd);border-radius:13px;background:var(--c2);color:var(--t);font-size:19px;cursor:pointer}
-.health-arrow:disabled{opacity:.3;cursor:default}
-.health-periods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;background:var(--c2);border:1px solid var(--bd);padding:4px;border-radius:15px}
-.health-period{border:0;border-radius:11px;background:transparent;color:var(--s);padding:9px 2px;font:inherit;font-size:12px;font-weight:750;cursor:pointer}
-.health-period.active{background:var(--c);color:var(--t);box-shadow:0 2px 8px #0002}
-.health-footnote{font-size:10px;color:var(--s);text-align:center;margin:10px 0 0}
-@media(max-width:520px){#dr:has([data-health-detail]){padding:0 12px 28px}.health-detail{padding-top:12px}.health-summary{padding:17px 2px 15px;gap:8px}.health-number{font-size:36px}.health-number small{font-size:13px}.health-state b{font-size:11px}.health-state span{font-size:10px}.health-chart-card{padding:13px 6px 10px}.health-period-nav{grid-template-columns:32px minmax(0,1fr) 32px;gap:5px}.health-arrow{height:35px}.health-period{font-size:11px;padding:8px 1px}}
-
+.hm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.hm-card{background:var(--c2);border:1px solid var(--bd);border-radius:14px;padding:10px;min-width:0}.hm-card span,.hm-card>small{display:block;font-size:11px;color:var(--s)}.hm-card b{display:block;font-size:22px}.hm-card b small{font-size:11px;color:var(--s)}.hm-card em{display:block;font-style:normal;font-size:12px;font-weight:700;color:var(--s)}.hm-card em.ok{color:#30D158}.hm-card em.warn2{color:#FF9F0A}.hm-card em.bad{color:#FF453A}
 </style></head><body><div class="w">
 <div class="top">
 <div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div>
@@ -388,7 +337,7 @@ const mean=a=>{a=asArray(a).map(Number).filter(Number.isFinite);return a.reduce(
 const asArray=v=>Array.isArray(v)?v:[],asObject=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{},safeValues=v=>Array.isArray(v)?v:Object.values(asObject(v)),maxOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.max.apply(null,a):fallback},minOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.min.apply(null,a):fallback};
 const HOY=iso(new Date()),esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const W=(()=>{const base=safeValues(D.bienestar).map(r=>Array.isArray(r)?({f:r[0],ctl:r[1],atl:r[2],rhr:r[3],hrv:r[4],sue:r[5],sc:r[6],vo2:r[7],pasos:r[8],peso:r[9]}):({...asObject(r),f:r&& (r.date??r.f),rhr:r&&(r.restingHR??r.rhr),sue:r&&(r.sleepHours??(r.sleepSecs!=null?Number(r.sleepSecs)/3600:null)),sc:r&&(r.sleepScore??r.sc),vo2:r&&(r.vo2max??r.vo2)})).filter(x=>x&&x.f);const detailed=safeValues(D.bienestarDetallado).filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>{const z=asObject(x),q=asObject(z.source||z.raw||z);const pick=(...ks)=>{for(const k of ks){const v=z[k]??q[k];if(v!==undefined&&v!==null&&v!=="")return v}return null};return {...z,f:z.date??z.f,ctl:z.ctl,atl:z.atl,rhr:z.restingHR??z.rhr,hrv:z.hrv,sue:z.sleepHours??(z.sleepSecs!=null?Number(z.sleepSecs)/3600:null),sc:z.sleepScore??z.sc,vo2:z.vo2max,pasos:z.steps??z.pasos,peso:z.weight??z.peso,sleepSecs:pick("sleepSecs","SleepSecs"),timeInBedSecs:pick("timeInBedSecs","TimeInBedSecs","timeInBed"),remSecs:pick("remSecs","REMSleep","remSleepSecs","REMSeconds"),deepSecs:pick("deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs"),lightSecs:pick("lightSecs","LightSleep","lightSleepSecs","LightSleepSecs"),awakeSecs:pick("awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs"),sleepStart:pick("sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime"),sleepEnd:pick("sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime"),sleepEfficiency:pick("sleepEfficiency","SleepEfficiency"),recoveryScore:pick("recoveryScore","readiness")}});const byDate=new Map(base.map(x=>[x.f,x]));detailed.forEach(x=>{if(x.f)byDate.set(x.f,{...asObject(byDate.get(x.f)),...x})});return Array.from(byDate.values()).sort((a,b)=>String(a.f||"").localeCompare(String(b.f||"")))})();
-const A=asArray(D.act).filter(Array.isArray).map((r,i)=>({i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],v:r[12],dc:r[13],coachComment:typeof r[14]==="string"?r[14]:"",plan:r[15]||((typeof r[14]==="object"&&r[14])?r[14]:null)}));
+const A=asArray(D.act).filter(r=>Array.isArray(r)).map((r,i)=>({i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],v:r[12],dc:r[13],plan:r[14]||null,coachComment:typeof r[15]==="string"?r[15]:""}));
 const PLAN=asObject(D.planSemanal); if(!Array.isArray(PLAN.semanas))PLAN.semanas=[];
 const semanaPlan=f=>(PLAN.semanas||[]).find(w=>w.inicio===mon(f))||null;
 const planDia=f=>{const w=semanaPlan(f);return w&&w.dias?w.dias[f]||[]:[]};
@@ -661,20 +610,7 @@ function fasesSueno(f){
  const pct=v=>Math.round(v/suma*100);
  return `<div class="wellness-section-title">Fases del sueño</div><div class="fases-bar">${fases.map(([n,v,c])=>v?`<i style="flex:${v};background:${c}" title="${n} ${pct(v)}%"></i>`:"").join("")}</div><div class="fases-leg">${fases.map(([n,v,c])=>`<div><span><i style="background:${c}"></i>${n}</span><b>${v==null?"—":pct(v)+"%"}</b><small>${v==null?"sin dato":fmtSleep(v)}</small></div>`).join("")}</div>`;
 }
-function monitorSpark(f,filas,claves,val,base,clase,nombre){
- const ini=addD(f,-13),dias=Array.from({length:14},(_,i)=>addD(ini,i));
- const pts=dias.map((d,i)=>{const x=d<=HOY?filas.find(r=>r.f===d):null;return x?[i,datoDia(x,claves)]:null}).filter(p=>p&&p[1]!=null);
- if(val!=null){if(pts.length&&pts[pts.length-1][0]===13)pts.pop();pts.push([13,val])}
- if(!pts.length)return `<svg class="hm-spark" aria-hidden="true"></svg>`;
- const hayBanda=base.length>=7,m=hayBanda?mean(base):0,d=hayBanda?sd(base)||0:0,ys=pts.map(p=>p[1]).concat(hayBanda?[m-d,m+d]:[]);
- let lo=Math.min(...ys),hi=Math.max(...ys);if(hi===lo){lo-=1;hi+=1}
- const X=i=>(4+i*192/13).toFixed(1),Y=v=>(26-(v-lo)/(hi-lo)*22).toFixed(1),col={ok:"#30D158",warn2:"#FF9F0A",bad:"#FF453A"}[clase]||"var(--s)";
- const banda=hayBanda?`<rect x="0" y="${Y(m+d)}" width="200" height="${Math.max(Y(m-d)-Y(m+d),1).toFixed(1)}" rx="2" fill="var(--s)" opacity=".18"/>`:"";
- const linea=pts.length>1?`<polyline points="${pts.map(p=>X(p[0])+","+Y(p[1])).join(" ")}" fill="none" stroke="var(--s)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`:"";
- const punto=val!=null?`<path d="M${X(13)} ${Y(val)}h.01" stroke="${col}" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:"";
- return `<svg class="hm-spark" viewBox="0 0 200 30" preserveAspectRatio="none" role="img" aria-label="${nombre}: últimos 14 días">${banda}${linea}${punto}</svg>`;
-}
-function monitorCard(f,nombre,claves,unidad,dec,arrastra,metricId){
+function monitorCard(f,nombre,claves,unidad,dec,arrastra){
  const filas=(Array.isArray(W)?W:[]).filter(x=>x&&x.f&&datoDia(x,claves)!=null);
  const reg=arrastra?filas.filter(x=>x.f<=f&&x.f>=addD(f,-14)).pop():filas.find(x=>x.f===f);
  const val=reg&&f<=HOY?datoDia(reg,claves):null,ref=reg?reg.f:f;
@@ -684,11 +620,11 @@ function monitorCard(f,nombre,claves,unidad,dec,arrastra,metricId){
   const m=mean(base),ds=sd(base)||0;pie=`Media ${m.toFixed(dec)} ± ${ds.toFixed(dec)} · ${base.length} d`;
   if(val!=null){const z=Math.abs(val-m)/Math.max(ds,Math.abs(m)*.01,.1);clase=z<=1.5?"ok":z<=2.5?"warn2":"bad";estado=z<=1.5?"● En rango":"● Fuera de rango"}
  }
- return `<button type="button" class="hm-card" data-health-metric="${metricId||"hrv"}" aria-label="Abrir detalle de ${esc(nombre)}"><span>${nombre}</span><b>${val==null?"—":val.toFixed(dec)} <small>${unidad}</small></b><em class="${clase}">${estado}</em><small>${pie}</small>${monitorSpark(f,filas,claves,val,base,clase,nombre)}</button>`;
+ return `<div class="hm-card"><span>${nombre}</span><b>${val==null?"—":val.toFixed(dec)} <small>${unidad}</small></b><em class="${clase}">${estado}</em><small>${pie}</small></div>`;
 }
 function healthMonitor(f){
  const spo=["spO2","spo2","SpO2","spO2Avg"],hay=(Array.isArray(W)?W:[]).some(x=>x&&x.f<=f&&x.f>=addD(f,-30)&&datoDia(x,spo)!=null);
- return `<div class="wellness-section-title">Health monitor</div><div class="hm-grid">${monitorCard(f,"VFC",["hrv"],"ms",0)}${monitorCard(f,"FC en reposo",["rhr","restingHR"],"ppm",0,false,"rhr")}${monitorCard(f,"Frec. respiratoria",["respiration","respiratoryRate"],"rpm",1,false,"resp")}${hay?monitorCard(f,"SpO₂",spo,"%",1,false,"spo2"):monitorCard(f,"VO₂ máx.",["vo2","vo2max"],"ml/kg/min",1,true,"vo2")}</div>`;
+ return `<div class="wellness-section-title">Health monitor</div><div class="hm-grid">${monitorCard(f,"VFC",["hrv"],"ms",0)}${monitorCard(f,"FC en reposo",["rhr","restingHR"],"ppm",0)}${monitorCard(f,"Frec. respiratoria",["respiration","respiratoryRate"],"rpm",1)}${hay?monitorCard(f,"SpO₂",spo,"%",1):monitorCard(f,"VO₂ máx.",["vo2","vo2max"],"ml/kg/min",1,true)}</div>`;
 }
 
 function hoyHtml(){
@@ -762,8 +698,7 @@ function detalle(a){const o=a.t=="G"?gymFor(a):null,M=(l,v,u="")=>v==null||v==="
 const box=(t,b)=>`<div class="card"><h2>${t}</h2>${b}</div>`,pf=v=>{const p=-v,m=Math.floor(p),s=Math.round((p-m)*60);return m+":"+String(s==60?0:s).padStart(2,"0")};
 const mediaT=a=>{const p=A.filter(x=>x.t==a.t&&x.i>a.i&&x.f>addD(a.f,-42));return{n:p.length,tl:mean(p.map(x=>x.tl)),s:mean(p.map(x=>x.s))}};
 const pct=(v,m)=>m?Math.round((v/m-1)*100):0,sgn=v=>(v>=0?"+":"")+v+" %";
-function coachCommentHtml(a){const comment=String(a&&a.coachComment||"").trim();if(!comment)return "";return `<div class="coach-ai-card"><div class="coach-ai-head"><span class="coach-ai-icon">✦</span>Coach IA · análisis post-entreno</div><div>${esc(comment)}</div></div>`}
-function resumen(a){const m=mediaT(a),o=a.t=="G"?gymFor(a):null,q=a.hr/C.lthr;let h,t;
+function resumen(a){const coachComment=a&&typeof a.coachComment==="string"?a.coachComment.trim():"";if(coachComment)return`<div class="coach"><p>${esc(coachComment)}</p></div>`;const m=mediaT(a),o=a.t=="G"?gymFor(a):null,q=a.hr/C.lthr;let h,t;
  if(a.t=="B"&&a.np){const f=a.np/C.ftp;h=f<.75?"Buen estímulo aeróbico en Z2":f<.9?"Trabajo de tempo / sweet spot":f<1.05?"Esfuerzo de umbral":"Sesión por encima del umbral";t=`IF ${n1(f,2)} con NP de ${a.np} W (FTP ${C.ftp} W) y pulso medio de ${a.hr} lpm.`}
  else if(a.t=="B"){h="Salida de base";t=`Pulso medio de ${a.hr} lpm (${Math.round(q*100)} % de tu LTHR); esta salida no tiene potencia.`}
  else if(a.t=="C"){h=q<.85?"Rodaje suave de recuperación":q<.9?"Estímulo aeróbico sólido":q<.95?"Ritmo de tempo":q<1?"Esfuerzo de umbral":"Carrera muy exigente";t=`Ritmo de ${fP(a.v)}/km con ${a.hr} lpm de media (${Math.round(q*100)} % de tu LTHR).`}
@@ -797,9 +732,9 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
  const pw=showPower?box("Potencia y curva de potencia",(wattsOk&&S.w.length>1?activityChartMarkup("chart-pw-"+a.i):`<div class="k" style="margin:0">${powerSummary?`Potencia media ${a.pm??"–"} W · NP ${a.np??"–"} W.`:"Hay datos de potencia, pero no suficientes muestras para dibujar la gráfica de esta sesión."}</div>`)+`<h2 style="margin:18px 0 8px">Curva de potencia</h2>`+(curveOk?curvaSvg(S.c,D.curva42||{}):`<div class="k" style="margin:0">No hay muestras suficientes para calcular la curva de esta sesión.</div>`)) : "";
  const sp=(a.t=="B"||a.t=="C")?box(a.t=="B"?"Velocidad":"Ritmo",S&&S.v&&S.v.length>1?(a.t=="B"?activityChartMarkup("chart-sp-"+a.i)+`<div class="k">km/h · media ${n1(a.v*3.6,1)}</div>`:activityChartMarkup("chart-sp-"+a.i)+`<div class="k">min/km · media ${fP(a.v)} · más arriba = más rápido</div>`):`<div class="k" style="margin:0">Serie no disponible (actualizar_streams.ps1). Media: ${a.t=="B"?n1(a.v*3.6,1)+" km/h":fP(a.v)+" /km"}.</div>`):"";
  return`<div class="row" style="align-items:center;gap:10px;margin-bottom:8px">${obtenerIconoDeporte(a.t,"lg")}<span class="bd" style="color:${TC[a.t]}">${TN[a.t]}</span> ${ins(a)}</div><h1>${esc(a.n)}</h1><div class="k" style="margin:0 0 14px;text-transform:capitalize">${fL(a.f)}</div>${a.plan?`${planBar(a.plan,true)}<div class="activity-quick"><div><span>Duración</span><b>${fD(a.s)}</b></div><div><span>Distancia</span><b>${n1(a.km,1)} km</b></div><div><span>Carga</span><b>${a.tl}</b></div><div><span>Tipo</span><b>${a.t==="B"?(a.n.toLowerCase().includes("endurance")?"Endurance":"Ciclismo"):"Carrera"}</b></div></div><div class="activity-plan-head">${a.hr?`${Math.round(a.s/60)}min @ ${a.hr}bpm`:`${Math.round(a.s/60)}min`}</div>${completedPlanHtml(a)}`:""}
- ${box("Resumen del entrenador",resumen(a)+coachCommentHtml(a))}${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}${hr}
+ ${box("Resumen del entrenador",resumen(a))}${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}${hr}
  ${o?box("Ejercicios, series × reps y pesos",tablaGym(o,prevGym(a))):a.t=="G"?box("Ejercicios y pesos",`<p class="k" style="margin:0">Esta sesión no trae ejercicios en intervals.icu (sin descripción ni mensajes): solo tiempo y pulso del reloj.</p>`):""}${pw}${sp}${lapsBox(a,S)}${comparar(a)}${box("Notas originales de intervals.icu",nota?`<p style="margin:0">${esc(nota)}</p>`:'<span class="k">Sin notas en esta actividad.</span>')}`}
-const abrir=i=>{Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});Object.keys(activityCharts||{}).forEach(k=>delete activityCharts[k]);const content=document.getElementById("dc"),drawer=document.getElementById("dr");if(!content||!drawer||!Array.isArray(A)||!Number.isInteger(i)||i<0||i>=A.length||!A[i])return;content.innerHTML=detalle2(A[i]);drawer.scrollTop=0;if(document.body)document.body.classList.add("open");if(typeof requestAnimationFrame==="function")requestAnimationFrame(()=>renderActivityCharts(A[i]))},cerrar=()=>{if(document.body)document.body.classList.remove("open")};
+const abrir=i=>{Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});Object.keys(activityCharts||{}).forEach(k=>delete activityCharts[k]);const content=document.getElementById("dc"),drawer=document.getElementById("dr");if(!content||!drawer||!A[i])return;content.innerHTML=detalle2(A[i]);drawer.scrollTop=0;if(document.body)document.body.classList.add("open");if(typeof requestAnimationFrame==="function")requestAnimationFrame(()=>renderActivityCharts(A[i]))},cerrar=()=>{if(document.body)document.body.classList.remove("open")};
 document.addEventListener("click",e=>{const target=e.target;if(!target||!target.closest)return;const planEl=target.closest("[data-plan]");if(planEl){openPlanFromButton(planEl);return}const el=target.closest("[data-a]");if(el)abrir(+el.dataset.a)});
 const overlayElement=document.getElementById("ov"),closeButton=document.getElementById("x");if(overlayElement)overlayElement.onclick=cerrar;if(closeButton)closeButton.onclick=cerrar;document.addEventListener("keydown",e=>{if(e.key==="Escape")cerrar()});
 
@@ -807,132 +742,4 @@ const overlayElement=document.getElementById("ov"),closeButton=document.getEleme
 const dateElement=document.getElementById("fecha");if(dateElement)dateElement.textContent=fL(HOY);
 const footerElement=document.getElementById("pie");if(footerElement)footerElement.textContent="Datos de intervals.icu · actualizado el "+fF(D.meta.actualizado)+". Las recomendaciones son orientativas; si algo no cuadra con cómo te sientes, manda lo que sientes.";
 const noticeElement=document.getElementById("aviso");if(HOY>D.meta.actualizado&&noticeElement)noticeElement.innerHTML=`<div class="warn">Datos del ${fF(D.meta.actualizado)}: pídele a Claude que actualice datos.js para decidir con la recuperación de hoy.</div>`;
-
-// ===== Detalle interactivo del Health Monitor =====
-const HEALTH_METRICS = {
- hrv:{label:"VFC",keys:["hrv"],unit:"ms",dec:0},
- rhr:{label:"FC en reposo",keys:["rhr","restingHR"],unit:"ppm",dec:0},
- resp:{label:"Frecuencia respiratoria",keys:["respiration","respiratoryRate"],unit:"rpm",dec:1},
- spo2:{label:"SpO₂",keys:["spO2","spo2","SpO2","spO2Avg"],unit:"%",dec:1},
- vo2:{label:"VO₂ Max",keys:["vo2","vo2max"],unit:"ml/kg/min",dec:1}
-};
-const HEALTH_PERIODS=[{id:"30d",label:"30 d",days:30},{id:"3m",label:"3 M",days:91},{id:"6m",label:"6 M",days:183},{id:"1y",label:"1 A",days:365}];
-let healthState={metric:"hrv",period:"30d",offset:0,hoverIndex:null};
-const healthFmt=(v,d=1)=>Number(v).toFixed(d).replace(".",",");
-const healthDate=f=>dt(f).toLocaleDateString("es-ES",{day:"numeric",month:"short",year:"numeric"});
-const healthDateShort=f=>dt(f).toLocaleDateString("es-ES",{day:"numeric",month:"short"});
-function healthRows(metric){
- const cfg=HEALTH_METRICS[metric];if(!cfg||!Array.isArray(W))return [];
- return W.filter(x=>x&&x.f&&x.f<=HOY).map(x=>({f:x.f,v:datoDia(x,cfg.keys)}))
-  .filter(x=>x.v!=null&&Number.isFinite(Number(x.v))).sort((a,b)=>a.f.localeCompare(b.f));
-}
-function healthWindow(metric){
- const rows=healthRows(metric),period=HEALTH_PERIODS.find(p=>p.id===healthState.period)||HEALTH_PERIODS[0];
- if(!rows.length)return {rows:[],all:[],period};
- const lastDate=rows[rows.length-1].f;
- const end=addD(lastDate,-healthState.offset*period.days);
- const start=addD(end,-(period.days-1));
- const all=rows.filter(x=>x.f>=start&&x.f<=end);
- // Mantiene fechas y valores reales, limitando la densidad visual en periodos largos.
- let plotted=all;
- const maxPoints=88;
- if(all.length>maxPoints){
-  const step=(all.length-1)/(maxPoints-1),picked=[];
-  for(let i=0;i<maxPoints;i++)picked.push(all[Math.round(i*step)]);
-  plotted=picked.filter((x,i,a)=>i===0||x.f!==a[i-1].f);
- }
- return {rows:plotted,all,period,start,end};
-}
-function healthChartMarkup(rows,meanValue,low,high,unit,dec){
- if(!Array.isArray(rows)||!rows.length)return `<div style="padding:42px 12px;text-align:center;color:var(--s);font-size:13px">No hay registros de este biomarcador en el periodo seleccionado.</div>`;
- const WID=760,H=286,L=18,R=64,T=24,B=48,PW=WID-L-R,PH=H-T-B;
- const vals=rows.map(x=>x.v),lo=Math.min(...vals,low),hi=Math.max(...vals,high);
- const pad=(hi-lo)*.16||Math.max(Math.abs(hi)*.04,.5);let ymin=lo-pad,ymax=hi+pad;
- if(ymin===ymax){ymin-=1;ymax+=1}
- const X=i=>L+(rows.length===1?PW/2:i/(rows.length-1)*PW);
- const Y=v=>T+(ymax-v)/(ymax-ymin)*PH;
- const bandY=Y(high),bandH=Math.max(1,Y(low)-Y(high));
- const ticks=Array.from({length:4},(_,i)=>ymin+(ymax-ymin)*(3-i)/3);
- const grid=ticks.map(v=>`<line class="gridline" x1="${L}" x2="${L+PW}" y1="${Y(v)}" y2="${Y(v)}"/><text class="axis-label" x="${WID-R+8}" y="${Y(v)+4}">${healthFmt(v,dec)}</text>`).join("");
- const labels=[0,.333,.666,1].map(q=>{const i=Math.round(q*(rows.length-1));return {i,f:rows[i].f}}).filter((x,i,a)=>i===0||x.f!==a[i-1].f);
- const xlabels=labels.map(o=>`<text class="axis-label" x="${X(o.i)}" y="${H-16}" text-anchor="${o.i===0?"start":o.i===rows.length-1?"end":"middle"}">${healthDateShort(o.f)}</text>`).join("");
- const path=rows.map((p,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(p.v).toFixed(1)).join(" ");
- const avgY=Y(meanValue),mid=L+PW*.5,pillText=`Prom. ${healthFmt(meanValue,dec)} ${unit}`;
- const pillW=Math.max(112,pillText.length*6.2+18);
- const dots=rows.map((p,i)=>`<circle class="point-hit" data-point-index="${i}" cx="${X(i)}" cy="${Y(p.v)}" r="13" tabindex="0" role="button" aria-label="${healthDate(p.f)}: ${healthFmt(p.v,dec)} ${unit}"/><circle class="trend-point${i===rows.length-1?" latest":""}" cx="${X(i)}" cy="${Y(p.v)}" r="${i===rows.length-1?5.5:4}"/>`).join("");
- return `<svg class="health-chart" viewBox="0 0 ${WID} ${H}" role="img" aria-label="Evolución de ${rows.length} registros">
- <rect class="normal-band" x="${L}" y="${bandY}" width="${PW}" height="${bandH}"/>
- ${grid}<line class="mean-line" x1="${L}" x2="${L+PW}" y1="${avgY}" y2="${avgY}"/>
- <rect class="mean-pill" x="${Math.max(L+2,Math.min(mid-pillW/2,L+PW-pillW-2))}" y="${Math.max(2,avgY-25)}" width="${pillW}" height="20" rx="10"/>
- <text class="mean-text" x="${Math.max(L+2,Math.min(mid-pillW/2,L+PW-pillW-2))+pillW/2}" y="${Math.max(2,avgY-25)+13.5}" text-anchor="middle">${pillText}</text>
- <path class="trend-line" d="${path}"/>${dots}${xlabels}</svg>`;
-}
-function renderHealthDetail(){
- const content=document.getElementById("dc"),drawer=document.getElementById("dr");
- if(!content||!drawer)return;
- const cfg=HEALTH_METRICS[healthState.metric];if(!cfg)return;
- const win=healthWindow(healthState.metric),all=win.all||[],period=win.period||HEALTH_PERIODS[0];
- const avg=all.length?mean(all.map(x=>x.v)):null,dev=all.length?sd(all.map(x=>x.v)):null;
- const low=avg==null?null:avg-dev,high=avg==null?null:avg+dev;
- const current=(healthState.hoverIndex!=null&&win.rows[healthState.hoverIndex])||all[all.length-1]||null;
- const status=current&&avg!=null?(current.v>=low&&current.v<=high?"Rango normal":"Fuera de rango"):"Sin datos";
- const statusClass=status==="Fuera de rango"?"out":"";
- const statusHtml=avg==null?"":`<b class="${statusClass}">${status}</b><span>${healthFmt(low,cfg.dec)} - ${healthFmt(high,cfg.dec)} ${cfg.unit}</span>`;
- const chart=healthChartMarkup(win.rows,avg??0,low??0,high??0,cfg.unit,cfg.dec);
- content.setAttribute("data-health-detail","true");
- content.innerHTML=`<div class="health-detail">
-  <div class="health-head"><button type="button" class="health-close" id="healthClose" aria-label="Cerrar">×</button><h1 class="health-title">${cfg.label}</h1><span class="health-spacer"></span></div>
-  <div class="health-pills" aria-label="Biomarcadores">
-   <button type="button" class="health-pill ${healthState.metric==="resp"?"active":""}" data-health-tab="resp">Frecuencia respiratoria</button>
-   <button type="button" class="health-pill ${healthState.metric==="rhr"?"active":""}" data-health-tab="rhr">FC en reposo</button>
-   <button type="button" class="health-pill ${healthState.metric==="hrv"?"active":""}" data-health-tab="hrv">VFC en reposo</button>
-   <button type="button" class="health-pill ${["spo2","vo2"].includes(healthState.metric)?"active":""}" data-health-tab="oxygen">SpO2 / VO2 Max</button>
-  </div>
-  <div class="health-summary">
-   <div class="health-current"><div class="health-number" id="healthValue">${current?healthFmt(current.v,cfg.dec):"—"} <small>${cfg.unit}</small></div><div class="health-date" id="healthDate">${current?healthDate(current.f):"Sin registros"}</div></div>
-   <div class="health-state" id="healthStatus">${statusHtml}</div>
-  </div>
-  <div class="health-chart-card"><div class="health-chart-title">Tendencia histórica</div><p class="health-chart-sub">${all.length} registros · media y rango ±1 desviación típica</p>${chart}</div>
-  <div class="health-period-nav">
-   <button type="button" class="health-arrow" id="healthPrev" aria-label="Periodo anterior">‹</button>
-   <div class="health-periods">${HEALTH_PERIODS.map(p=>`<button type="button" class="health-period ${p.id===healthState.period?"active":""}" data-health-period="${p.id}">${p.label}</button>`).join("")}</div>
-   <button type="button" class="health-arrow" id="healthNext" aria-label="Periodo siguiente" ${healthState.offset===0?"disabled":""}>›</button>
-  </div>
-  <p class="health-footnote">El rango normal se calcula con la media ±1 desviación típica de los datos visibles del periodo.</p>
- </div>`;
- const close=document.getElementById("healthClose");if(close)close.addEventListener("click",()=>{if(document.body)document.body.classList.remove("open")});
- const prev=document.getElementById("healthPrev"),next=document.getElementById("healthNext");
- if(prev)prev.addEventListener("click",()=>{healthState.offset++;healthState.hoverIndex=null;renderHealthDetail()});
- if(next)next.addEventListener("click",()=>{healthState.offset=Math.max(0,healthState.offset-1);healthState.hoverIndex=null;renderHealthDetail()});
- content.querySelectorAll("[data-health-tab]").forEach(b=>b.addEventListener("click",()=>{
-  const requested=b.dataset.healthTab;
-  healthState.metric=requested==="oxygen"?(healthRows("spo2").length?"spo2":(healthRows("vo2").length?"vo2":"spo2")):requested;
-  healthState.offset=0;healthState.hoverIndex=null;renderHealthDetail()
- }));
- content.querySelectorAll("[data-health-period]").forEach(b=>b.addEventListener("click",()=>{healthState.period=b.dataset.healthPeriod;healthState.offset=0;healthState.hoverIndex=null;renderHealthDetail()}));
- const svg=content.querySelector(".health-chart");
- if(svg){
-  const updatePoint=e=>{const target=e.target&&e.target.closest?e.target.closest("[data-point-index]"):null;if(!target)return;const idx=Number(target.dataset.pointIndex);const winNow=healthWindow(healthState.metric),point=winNow.rows[idx];if(!point)return;healthState.hoverIndex=idx;
-   const val=document.getElementById("healthValue"),date=document.getElementById("healthDate");
-   if(val)val.innerHTML=`${healthFmt(point.v,cfg.dec)} <small>${cfg.unit}</small>`;
-   if(date)date.textContent=healthDate(point.f);
-   const meanNow=mean(winNow.all.map(x=>x.v)),devNow=sd(winNow.all.map(x=>x.v)),lo=meanNow-devNow,hi=meanNow+devNow;
-   const st=document.getElementById("healthStatus");if(st)st.innerHTML=`<b class="${point.v<lo||point.v>hi?"out":""}">${point.v>=lo&&point.v<=hi?"Rango normal":"Fuera de rango"}</b><span>${healthFmt(lo,cfg.dec)} - ${healthFmt(hi,cfg.dec)} ${cfg.unit}</span>`;
-  };
-  svg.addEventListener("pointermove",updatePoint);
-  svg.addEventListener("click",updatePoint);
-  svg.addEventListener("pointerleave",()=>{healthState.hoverIndex=null;const last=win.all[win.all.length-1];if(last){const v=document.getElementById("healthValue"),d=document.getElementById("healthDate");if(v)v.innerHTML=`${healthFmt(last.v,cfg.dec)} <small>${cfg.unit}</small>`;if(d)d.textContent=healthDate(last.f)}});
- }
-}
-function openHealthDetail(metric){
- if(!HEALTH_METRICS[metric])return;
- healthState={metric,period:"30d",offset:0,hoverIndex:null};
- const content=document.getElementById("dc"),drawer=document.getElementById("dr");
- if(!content||!drawer)return;
- Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});
- Object.keys(activityCharts||{}).forEach(k=>delete activityCharts[k]);
- renderHealthDetail();drawer.scrollTop=0;if(document.body)document.body.classList.add("open");
-}
-document.addEventListener("click",e=>{const card=e.target&&e.target.closest?e.target.closest("[data-health-metric]"):null;if(card){openHealthDetail(card.dataset.healthMetric)}});
-
 </script></body></html>
