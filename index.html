@@ -195,6 +195,13 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 .sleep-summary-box .label,.sleep-trend-name{color:var(--s)}
 .sleep-trend-value{color:var(--t)}
 .sleep-quality-ring .track{stroke:var(--l)}.sleep-quality-ring .value{fill:var(--t)}.sleep-quality-ring .caption{fill:var(--s)}
+/* Contenedores generales planos */
+#semc.card,#dr .card.dia-nav,.card.dia-nav{background:none;border:0;box-shadow:none;border-radius:0;padding:0}
+.card.dia-nav{padding:4px 2px}
+#semc .plan-summary{background:none;border:0;border-top:1px solid var(--bd);border-bottom:1px solid var(--bd);border-radius:0;box-shadow:none;padding:12px 0}
+/* Barras por zona: altura = intensidad, anchura = minutos */
+.plan-visual,.plan-mini{display:flex;align-items:flex-end;gap:3px}
+.plan-visual i,.plan-mini i{display:block;min-width:2px;border-radius:3px}
 </style></head><body><div class="w">
 <div class="top">
 <div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div>
@@ -340,9 +347,9 @@ function obtenerIconoDeporte(tipo,tamano="sm"){
  const raw=String(tipo??"").toLowerCase();
  const tipoNorm=(raw==="b"||raw.includes("ride")||raw.includes("cycl")||raw.includes("bici"))?"B":(raw==="c"||raw.includes("run")||raw.includes("carrera")||raw.includes("running"))?"C":(raw==="g"||raw.includes("weight")||raw.includes("gym")||raw.includes("fuerza")||raw.includes("strength"))?"G":"O";
  const conf={
-  B:{color:"#30b77a",fondo:"rgba(48,183,122,.15)",svg:'<circle cx="6" cy="17" r="3.2"/><circle cx="18" cy="17" r="3.2"/><path d="M6 17l4.2-7h3.2l4.6 7h-5.3l-2.5-4.1M10.2 10H8.5M14.2 10h2.1l1.2 2"/>'},
+  B:{color:"#30b77a",fondo:"rgba(48,183,122,.15)",svg:'<circle cx="5.5" cy="16" r="4.2"/><circle cx="18.5" cy="16" r="4.2"/><path d="M5.5 16H11L9 9.5 5.5 16M9 9.5h6.3L11 16M15.3 9.5l3.2 6.5M9 9.5l-.4-1.6M7 7.9h3.4M15.3 9.5l-1-3.3h2.5a1.5 1.5 0 0 1 0 3"/>'},
   G:{color:"#9b8cff",fondo:"rgba(155,140,255,.16)",svg:'<path d="M3 9v6M6 7v10M6 12h12M18 7v10M21 9v6"/>'},
-  C:{color:"#ff914d",fondo:"rgba(255,145,77,.16)",svg:'<circle cx="14.5" cy="4.5" r="1.7"/><path d="M12.5 8l-3 4 3.2 2.2 2.1-3 2.8 2.1 2.2 4.2M12.5 8l4 1.1 2.1 2.2M9.5 12l-3.2 1.1-2.1 4.4M12.7 14.2l-1.1 4.3-3.2 2.2"/>'},
+  C:{color:"#ff914d",fondo:"rgba(255,145,77,.16)",svg:'<circle cx="15.5" cy="3.8" r="2.1" style="fill:currentColor;stroke:none"/><path d="M13.2 7.8 10.3 13.6M13.2 7.8 9 7.6 6.6 10.8M13.2 7.8l2.6 3.4 3.9-.6M10.3 13.6l4.4 2.6-1.4 5.3M10.3 13.6l-2.5 3.9-5 .3"/>'},
   O:{color:"#9aa3b2",fondo:"rgba(154,163,178,.14)",svg:'<circle cx="12" cy="12" r="7"/>'}
  }[tipoNorm];
  return `<span class="sport-icon ${tamano}" style="--sport:${conf.color};--sport-bg:${conf.fondo}" aria-hidden="true"><svg viewBox="0 0 24 24">${conf.svg}</svg></span>`;
@@ -436,7 +443,7 @@ function heroDia(f){if(f==HOY)return hero();
 function diaInner(f){const hh=A.filter(a=>a.f==f);
  const nav=`<div class="wk" style="margin:0"><h2 style="margin:0;flex:1;min-width:220px">Resumen diario · <span style="text-transform:capitalize">${fL(f)}</span>${f==HOY?" · hoy":""}</h2><button class="wb" data-d="-1" ${f<=MINF?"disabled":""}>← Día anterior</button><button class="wb" data-d="0" ${f==HOY?"disabled":""}>Hoy</button><button class="wb" data-d="1" ${f>=MAXF?"disabled":""}>Día siguiente →</button></div>`;
  const acts=f==HOY?"":`<div class="card" style="margin-top:14px"><h2>Actividades de ese día</h2>${hh.length?hh.map(a=>`<button class="act" data-a="${a.i}" style="padding:10px 12px;margin-top:6px;background:var(--c2)">${iconoActividad(a)} · ${a.km?n1(a.km,1)+" km · ":""}${fD(a.s)}<span>${ins(a)} carga ${a.tl}</span></button>`).join(""):`<p class="k" style="margin:0">${f>HOY?"Todavía no hay actividades (día futuro).":"No hay actividades registradas ese día."}</p>`}</div>`;
- return`<div class="card" style="margin-bottom:14px;padding:16px 20px">${nav}</div><div class="bento" style="margin-bottom:0"><div class="s12">${heroDia(f)}</div></div>${acts}`}
+ return`<div class="card dia-nav" style="margin-bottom:14px">${nav}</div><div class="bento" style="margin-bottom:0"><div class="s12">${heroDia(f)}</div></div>${acts}`}
 const pintaDia=()=>{const diaElement=document.getElementById("dia"),weekElement=document.getElementById("semc");if(diaElement)diaElement.innerHTML=diaInner(DS);if(weekElement)weekElement.innerHTML=semanaInner()};
 const selDia=f=>{DS=cl(f);SO=Math.round((dt(mon(DS))-dt(mon(HOY)))/6048e5);pintaDia()};
 const semanaInner=()=>{const m0=addD(mon(HOY),SO*7),fin=addD(m0,6),as=A.filter(a=>a.f>=m0&&a.f<=fin),ps=A.filter(a=>a.f>=addD(m0,-7)&&a.f<m0),tl=sum(as,"tl"),ptl=sum(ps,"tl"),bt=t=>sum(as.filter(a=>a.t==t),"tl");
@@ -602,9 +609,18 @@ function hoyHtml(){
  o+=`<div class="card"><h2>Carga semanal</h2><svg viewBox="0 0 640 190">${ks.map((k,i)=>{let y=160;return`<g>${["B","C","G","O"].map(t=>{const hh=wk[k][t]/mx*140;y-=hh;return`<rect x="${30+i*100}" y="${y}" width="60" height="${hh}" rx="6" fill="${TC[t]}"/>`}).join("")}<text x="${60+i*100}" y="180" text-anchor="middle" class="t">${fF(k)}</text><text x="${60+i*100}" y="${y-6}" text-anchor="middle" class="t">${tt(k)}</text></g>`}).join("")}</svg><div class="leg">${["B","C","G","O"].map(t=>`<span><i style="background:${TC[t]}"></i>${TN[t]}</span>`).join("")}</div></div>`;
  return o}
 function planZoneColor(step){const z=Number(step.zona||((step.texto||"").match(/Z(\d+)/i)||[])[1]||2);return ["#a7a9b0","#3898f5","#28b879","#f0b84b","#ed784f","#a78bfa"][Math.max(1,Math.min(6,z))-1]||"#3898f5"}
-function planSegments(plan){const seg=[];(plan&&plan.bloques||[]).forEach(b=>(b.steps||[]).forEach(st=>{seg.push({min:Number(st.min)||1,color:planZoneColor(st),texto:st.texto||""})}));return seg.length?seg:[{min:1,color:"#3898f5",texto:""}]}
-function planBar(plan,large=false){const seg=planSegments(plan),total=seg.reduce((n,x)=>n+x.min,0)||1;return `<div class="plan-visual${large?"":" small"}" aria-label="Estructura del entrenamiento">${seg.map(x=>`<i title="${esc(x.texto)}" style="flex:${Math.max(x.min/total*100,2)};background:${x.color}"></i>`).join("")}</div>`}
-function planCardHtml(plan){return `<button class="plan-card" type="button" data-plan="${esc(plan.fecha)}|${plan.deporte}|${esc(plan.titulo)}"><span class="plan-card-main"><span class="plan-card-title">${obtenerIconoDeporte(plan.deporte,"sm")}<span>${esc(plan.titulo)}</span></span><span class="plan-date">${fL(plan.fecha)}</span><span class="plan-card-meta"><span class="pill-data">${esc(plan.duracion||"—")}</span><span class="pill-data">Carga ${plan.carga??plan.cargaEstimada??"—"}</span></span></span><span class="plan-mini">${planSegments(plan).map(x=>`<i style="flex:${Math.max(x.min,1)};background:${x.color}"></i>`).join("")}<span class="plan-badge">Plan</span></span></button>`}
+const ALTURA_ZONA=[28,46,64,82,100,100];
+const zonaPaso=st=>Math.max(1,Math.min(6,Number((String(st.zona??"").match(/\d+/)||String(st.texto||"").match(/Z(\d+)/i)||[]).at(-1))||2));
+function pasosBloque(b){const steps=b.steps||[],t=String(b.titulo||""),m=t.match(/(\d{1,2})\s*[x×](?![a-záéíóú])/i)||t.match(/(?:^|\s)[x×]\s*(\d{1,2})\b/i),n=Math.min(30,Number(b.repeticiones??b.reps??(m&&m[1]))||1);if(n<2||!steps.length)return steps;
+ const id=x=>[x.min,x.zona,x.texto].join("|"),len=steps.length/n;
+ if(Number.isInteger(len)){const grupos=Array.from({length:len},(_,i)=>steps.slice(i*n,(i+1)*n));
+  if(grupos.every(g=>g.every(x=>id(x)===id(g[0]))))return Array.from({length:n},()=>grupos.map(g=>g[0])).flat();
+  if(len>0&&steps.every((x,i)=>id(x)===id(steps[i%len])))return steps}
+ return Array.from({length:n},()=>steps).flat()}
+function planSegments(plan){const seg=[];(plan&&plan.bloques||[]).forEach(b=>pasosBloque(b).forEach(st=>{const z=zonaPaso(st);seg.push({min:Number(st.min)||1,color:planZoneColor({zona:z}),alto:ALTURA_ZONA[z-1],texto:st.texto||""})}));return seg.length?seg:[{min:1,color:"#3898f5",alto:46,texto:""}]}
+const barrasPlan=seg=>seg.map(x=>`<i title="${esc(x.texto)}" style="flex:${x.min} 1 0;height:${x.alto}%;background:${x.color}"></i>`).join("");
+function planBar(plan,large=false){return `<div class="plan-visual${large?"":" small"}" aria-label="Estructura del entrenamiento">${barrasPlan(planSegments(plan))}</div>`}
+function planCardHtml(plan){return `<button class="plan-card" type="button" data-plan="${esc(plan.fecha)}|${plan.deporte}|${esc(plan.titulo)}"><span class="plan-card-main"><span class="plan-card-title">${obtenerIconoDeporte(plan.deporte,"sm")}<span>${esc(plan.titulo)}</span></span><span class="plan-date">${fL(plan.fecha)}</span><span class="plan-card-meta"><span class="pill-data">${esc(plan.duracion||"—")}</span><span class="pill-data">Carga ${plan.carga??plan.cargaEstimada??"—"}</span></span></span><span class="plan-mini">${barrasPlan(planSegments(plan))}</span><span class="plan-badge">Plan</span></button>`}
 function plansSection(sport){const list=((D.planes||{})[sport]||[]).filter(p=>p.fecha>=HOY).sort((a,b)=>a.fecha.localeCompare(b.fecha));if(!list.length)return "";return `<h2 style="margin:0 4px 10px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--s)">Entrenamientos planificados</h2><div class="plan-list">${list.map(planCardHtml).join("")}</div>`}
 function planDetailHtml(plan){const blocks=(plan.bloques||[]).map(b=>`<div class="plan-block"><h3>${esc(b.titulo)}</h3>${(b.steps||[]).map(st=>`<p>- ${esc(st.texto)}</p>`).join("")}</div>`).join("");return `<div class="row" style="align-items:center;gap:9px">${obtenerIconoDeporte(plan.deporte,"lg")}<span class="bd" style="color:${TC[plan.deporte]}">Plan · ${TN[plan.deporte]}</span></div><h1 style="margin-top:8px">${esc(plan.titulo)}</h1><div class="k">${fL(plan.fecha)} · ${esc(plan.duracion||"—")} · Carga ${plan.carga??plan.cargaEstimada??"—"}</div>${planBar(plan,true)}<div class="card"><div class="plan-blocks">${blocks||'<p class="k">No hay bloques estructurados para este entrenamiento.</p>'}</div></div><div class="plan-notes"><h2>Notas del entrenamiento</h2><p>${esc(plan.notas||"Sin indicaciones adicionales.")}</p></div>`}
 function openPlanFromButton(el){const key=el.dataset.plan.split("|");const sport=key[1],day=key[0],title=key.slice(2).join("|");const plan=((D.planes||{})[sport]||[]).find(p=>p.fecha===day&&p.titulo===title);if(!plan)return;Object.values(activityCharts).forEach(ch=>ch.destroy());Object.keys(activityCharts).forEach(k=>delete activityCharts[k]);$("#dc").innerHTML=planDetailHtml(plan);$("#dr").scrollTop=0;document.body.classList.add("open")}
