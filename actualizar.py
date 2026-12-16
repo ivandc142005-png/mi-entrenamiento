@@ -1305,7 +1305,7 @@ for activity_index, a in enumerate(activities):
             entry["d"]=entry["dist"]
         series[key]=entry
 
-wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={oldest60.isoformat()}&newest={now.isoformat()}")
+wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={(now-datetime.timedelta(days=365)).isoformat()}&newest={now.isoformat()}")
 if not isinstance(wellness,list) or not wellness:
     raise RuntimeError("No se pudo descargar wellness; datos.js no se modificará.")
 wellness_rows=[]
