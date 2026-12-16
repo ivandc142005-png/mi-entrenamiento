@@ -471,7 +471,66 @@ function sleepDetailHtml(last,history){last=asObject(last);history=asArray(histo
  const scoreState=score==null?"Sin datos":score>=70?"Rango normal":"Por debajo de lo habitual",durationState=secs==null?"Sin datos":secs>=7*3600&&secs<=9*3600?"Rango normal":secs<7*3600?"Por debajo de lo habitual":"Exceso",bedtimeState=curBed==null?"Sin datos":curBed>=21*60+30&&curBed<=23*60+30?"Rango normal":"Antes de lo normal",wakeState=curWake==null?"Sin datos":curWake>=6*60&&curWake<=9*60?"Rango normal":"Fuera de lo habitual";
  const pair=(label,value)=>`<div class="sleep-summary-box"><div class="label">${label}</div><div class="value">${value}</div></div>`;
  return `<div class="sleep-detail-head"><h1>Sueño</h1><div class="sleep-detail-date">${fL(last.f||HOY)}</div><svg class="sleep-quality-ring" viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="48"/><circle class="progress" cx="60" cy="60" r="48" stroke-dasharray="${2*Math.PI*48*(clampUI(score||0)/100)} ${2*Math.PI*48}"/><text class="value" x="60" y="58" text-anchor="middle">${score==null?"—":Math.round(score)+"%"}</text><text class="caption" x="60" y="72" text-anchor="middle">Calidad</text></svg></div><div class="sleep-summary-pair">${pair("Tiempo en la cama",fmtSleep(bed))}${pair("Duración del sueño",fmtSleep(secs))}</div><div class="sleep-insight"><b>${insightTitle}</b><p>${insightText}</p></div><div class="sleep-trends-title">Tendencias · últimos 14 días</div>${trendCard("Puntuación del Sueño",scoreVals,score,"%",70,100,x=>`${Math.round(x)} %`,scoreState)}${trendCard("Duración del sueño",durationVals,secs,"",7*3600,9*3600,fmtMin,durationState)}${trendCard("Sueño MOR / REM",remVals,rem,"",1.5*3600,2.5*3600,fmtMin)}${trendCard("Sueño profundo",deepVals,deep,"",45*60,110*60,fmtMin)}${trendCard("Balance de sueño",bal,bal[bal.length-1],"",-2*3600,2*3600,x=>`${x>=0?"+":"−"}${fmtSleep(Math.abs(x))}`,bal[bal.length-1]>2*3600?"Exceso":bal[bal.length-1]<-2*3600?"Déficit":"Rango normal")}${trendCard("Hora de dormir",bedtimeVals,curBed,"",21*60+30,23*60+30,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,bedtimeState)}${trendCard("Hora de despertar",wakeVals,curWake,"",6*60,9*60,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,wakeState)}${trendCard("Tiempo en dormirse",latVals,latVals[latVals.length-1],"",0,20*60,fmtMin)}<div class="sleep-engine-breakdown"><h2>Desglose del motor</h2><div class="engine-metrics"><div><span>Necesidad total</span><b>${sim.need?Math.round(sim.need.total)+' min':'—'}</b></div><div><span>Base</span><b>${sim.need?Math.round(sim.need.base)+' min':'—'}</b></div><div><span>Extra por entreno</span><b>${sim.need?'+'+Math.round(sim.need.training)+' min':'—'}</b></div><div><span>Deuda acumulada</span><b>${sim.need?'+'+Math.round(sim.need.debt)+' min':'—'}</b></div></div>${[['Horas frente a necesidad (H)',sim.components?.H],['Eficiencia (E)',sim.components?.E],['Consistencia (C)',sim.components?.C]].map(([label,v])=>`<div class="engine-bar-row"><span>${label}</span><b>${v==null?'—':Math.round(v*100)+'%'}</b><i><em style="width:${v==null?0:clampUI(v*100)}%"></em></i></div>`).join('')}</div><div class="bio-foot">Bandas orientativas de referencia; no son rangos clínicos. Los datos no proporcionados por intervals.icu se muestran como —.</div>`}
-function openRecoveryDetail(){const history=asArray(W).filter(x=>x&&x.f&&x.f<=HOY),last=history[history.length-1];if(!last)return;const sim=WhoopSim.compute(W,A).find(x=>x.date===last.f);if(!sim)return;const names={hrv:'VFC (ln rMSSD)',rhr:'Pulso en reposo',rr:'Frecuencia respiratoria',sleep:'Sueño'};const rows=Object.entries(sim.contributions||{}).map(([k,v])=>`<div class="engine-bar-row"><span>${names[k]||k} · z ${sim.z[k]==null?'—':sim.z[k].toFixed(2)}</span><b>${v==null?'—':(v>=0?'+':'')+v.toFixed(3)}</b><i><em style="width:${v==null?0:Math.min(100,Math.abs(v)*35)}%;background:${v!=null&&v<0?'#FF453A':'#30D158'}"></em></i></div>`).join('');const dc=document.getElementById('dc'),dr=document.getElementById('dr');if(!dc||!dr)return;dc.setAttribute("data-modal-view","recuperacion");dc.innerHTML="";dc.innerHTML=`<h1>Recuperación</h1><p class="k">${fL(last.f)} · ${sim.recovery==null?'—':Math.round(sim.recovery)+' / 100'}</p><div class="sleep-engine-breakdown"><h2>Aportación de cada variable</h2>${rows||'<p class="k">Sin variables suficientes.</p>'}<p class="bio-foot">Z positivo favorece la recuperación; z negativo la reduce. Los valores son contribuciones ponderadas antes del mapeo normal.</p></div><button type="button" class="token-link" data-whoop-settings>⚙ Calibrar motor</button>`;dr.scrollTop=0;document.body.classList.add('open')}
+function openRecoveryDetail(){
+ const allHistory=asArray(W).filter(x=>x&&x.f&&x.f<=DS&&typeof x==="object");
+ const history=allHistory.slice(-30),last=history.length?history[history.length-1]:null;
+ if(!last)return;
+ const simRows=window.WhoopSim&&typeof WhoopSim.compute==="function"?asArray(WhoopSim.compute(W,A)):[];
+ const sim=simRows.find(x=>x&&x.date===last.f);
+ if(!sim)return;
+ const dc=document.getElementById("dc"),dr=document.getElementById("dr");
+ if(!dc||!dr)return;
+ const validNumber=v=>v!=null&&v!==""&&Number.isFinite(Number(v));
+ const valueOf=(x,keys)=>{for(const k of keys){if(x&&x[k]!=null&&x[k]!=="")return Number(x[k]);}return null};
+ const ewmaStats=values=>{
+  const a=asArray(values).filter(validNumber).map(Number);
+  if(!a.length)return {mean:null,sd:null};
+  const alpha=2/(Math.min(30,Math.max(2,a.length))+1);
+  let m=a[0],variance=0;
+  for(let i=1;i<a.length;i++){const d=a[i]-m;variance=(1-alpha)*(variance+alpha*d*d);m=(1-alpha)*m+alpha*a[i];}
+  return {mean:m,sd:Math.sqrt(Math.max(0,variance))};
+ };
+ const fmt=(v,d=1)=>validNumber(v)?Number(v).toFixed(d):"—";
+ const hrvNow=valueOf(last,["hrv"]),rhrNow=valueOf(last,["rhr","restingHR"]);
+ const hrvBase=ewmaStats(history.slice(0,-1).map(x=>valueOf(x,["hrv"])));
+ const rhrBase=ewmaStats(history.slice(0,-1).map(x=>valueOf(x,["rhr","restingHR"])));
+ const compare=(v,b,s)=>v==null||b==null?null:(s>0?(v-b)/s:0);
+ const hz=compare(hrvNow,hrvBase.mean,hrvBase.sd),rz=compare(rhrNow,rhrBase.mean,rhrBase.sd);
+ const favorable=(hz==null?0:hz)+(rz==null?0:-rz),nSignals=(hz==null?0:1)+(rz==null?0:1);
+ let insightTitle="Cerca de lo habitual en ti",insightText="Tus métricas están próximas a tu referencia personal.";
+ if(nSignals&&favorable/nSignals>=0.75){insightTitle="Recuperación óptima";insightText="Tu VFC está favorable y/o tu pulso en reposo se encuentra por debajo de tu referencia. Puedes seguir el plan previsto si también te encuentras bien.";}
+ else if(nSignals&&favorable/nSignals<=-0.75){insightTitle="Por debajo de tu base";insightText="La VFC está más baja y/o el pulso en reposo más alto que tu referencia. Valora reducir la intensidad y priorizar el descanso.";}
+ else if(!nSignals){insightTitle="Construyendo tu referencia";insightText="Aún no hay suficientes registros para comparar tus métricas con una línea base personal fiable.";}
+ else {insightText=`${hrvNow==null?"No hay VFC registrada":`Tu VFC es ${fmt(hrvNow)} ms${hrvBase.mean==null?"":` frente a ${fmt(hrvBase.mean)} ms de referencia`}`} y ${rhrNow==null?"no hay pulso en reposo registrado":`tu pulso es ${fmt(rhrNow)} ppm${rhrBase.mean==null?"":` frente a ${fmt(rhrBase.mean)} ppm de referencia`}`}. Mantén el entrenamiento según tus sensaciones.`;}
+ const score=validNumber(sim.recovery)?Number(sim.recovery):null;
+ const ringColor=score==null?"#8e96a8":score>=67?"#30D158":score>=34?"#FF9F0A":"#FF453A";
+ const pair=(label,value)=>`<div class="sleep-summary-box"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+ const simByDate=new Map(simRows.filter(x=>x&&x.date).map(x=>[x.date,x]));
+ const last14=history.slice(-14);
+ const metrics=[
+  {key:"recovery",title:"Puntuación de Recuperación",unit:"%",get:x=>{const z=simByDate.get(x.f);return z&&validNumber(z.recovery)?Number(z.recovery):null;},digits:0,color:true},
+  {key:"hrv",title:"VFC en reposo",unit:"ms",get:x=>valueOf(x,["hrv"]),digits:1},
+  {key:"rhr",title:"FC en reposo",unit:"ppm",get:x=>valueOf(x,["rhr","restingHR"]),digits:1},
+  {key:"rr",title:"Frecuencia respiratoria",unit:"rpm",get:x=>valueOf(x,["rr","respiration"]),digits:1}
+ ];
+ const trendHtml=metrics.map(m=>{
+  const vals=last14.map(m.get),current=m.get(last),baseline=ewmaStats(history.slice(0,-1).map(m.get));
+  const low=baseline.mean==null||baseline.sd==null?null:baseline.mean-baseline.sd;
+  const high=baseline.mean==null||baseline.sd==null?null:baseline.mean+baseline.sd;
+  const state=current==null?"Sin datos":low==null||high==null?"Sin rango personal":current>=low&&current<=high?"Rango normal":"Fuera de rango";
+  const color=m.color?(current==null?"#a8b7f4":current>=67?"#30D158":current>=34?"#FF9F0A":"#FF453A"):"#a8b7f4";
+  const formatter=x=>`${Number(x).toFixed(m.digits)} ${m.unit}`;
+  return trendCard(m.title,vals,current,m.unit,low,high,formatter,state).replace('class="sleep-trend-state "','class="sleep-trend-state ' + (state==="Fuera de rango"?"warn":"") + '"').replace('<rect class="normal-band"','<rect class="normal-band" style="fill:#30D158;opacity:.17"').replace('class="trend-line"','class="trend-line" style="stroke:'+color+'"').replace('class="trend-dot"','class="trend-dot" style="fill:'+color+';stroke:'+color+'"');
+ }).join("");
+ const names={hrv:"VFC (ln rMSSD)",rhr:"Pulso en reposo",rr:"Frecuencia respiratoria",sleep:"Sueño"};
+ const contributions=sim.contributions&&typeof sim.contributions==="object"?sim.contributions:{};
+ const rows=Object.entries(contributions).map(([k,v])=>{const z=sim.z&&validNumber(sim.z[k])?Number(sim.z[k]).toFixed(2):"—",n=validNumber(v)?Number(v):null;return `<div class="engine-bar-row"><span>${names[k]||k} · z ${z}</span><b>${n==null?"—":(n>=0?"+":"")+n.toFixed(3)}</b><i><em style="width:${n==null?0:Math.min(100,Math.abs(n)*35)}%;background:${n!=null&&n<0?"#FF453A":"#30D158"}"></em></i></div>`;}).join("");
+ dc.setAttribute("data-modal-view","recuperacion");
+ dc.innerHTML=`<div class="sleep-detail-head"><h1>Recuperación</h1><div class="sleep-detail-date">${fL(last.f)}</div><svg class="sleep-quality-ring" viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="48"/><circle class="progress" cx="60" cy="60" r="48" style="stroke:${ringColor}" stroke-dasharray="${2*Math.PI*48*(clampUI(score||0)/100)} ${2*Math.PI*48}"/><text class="value" x="60" y="58" text-anchor="middle">${score==null?"—":Math.round(score)+"%"}</text><text class="caption" x="60" y="72" text-anchor="middle">Recuperado</text></svg></div><div class="sleep-summary-pair">${pair("VFC en reposo",hrvNow==null?"—":`${fmt(hrvNow)} ms`)}${pair("FC en reposo",rhrNow==null?"—":`${fmt(rhrNow)} ppm`)}</div><div class="sleep-insight"><b>${insightTitle}</b><p>${insightText}</p></div><div class="sleep-trends-title">Tendencias · últimos 14 días</div>${trendHtml}<div class="sleep-engine-breakdown"><h2>Aportación de cada variable</h2>${rows||'<p class="k">Sin variables suficientes.</p>'}<p class="bio-foot">Z positivo favorece la recuperación; z negativo la reduce. Los valores son contribuciones ponderadas antes del mapeo normal.</p></div><button type="button" class="token-link" data-whoop-settings>⚙ Calibrar motor</button>`;
+ dr.scrollTop=0;
+ if(document.body)document.body.classList.add("open");
+}
+
 function whoopSettingsHtml(){const c=WhoopSim.getConfig();const fields=[['sleepBaseMin','Necesidad base (min)',300,720,1],['strainKappa','Minutos extra por punto de strain',0,10,.1],['recoveryBias','Sesgo recuperación (b)',-1,1,.05],['recoveryWeights.hrv','Peso VFC',0,1,.01],['recoveryWeights.rhr','Peso pulso reposo',0,1,.01],['recoveryWeights.rr','Peso respiración',0,1,.01],['recoveryWeights.sleep','Peso sueño en recuperación',0,1,.01],['sleepWeights.hours','Peso horas / necesidad',0,1,.01],['sleepWeights.efficiency','Peso eficiencia',0,1,.01],['sleepWeights.consistency','Peso consistencia',0,1,.01]];return `<h1>Calibración del motor</h1><p class="k">Los cambios se aplican al instante en los anillos. Guarda para conservarlos en este navegador.</p><div class="sleep-engine-breakdown">${fields.map(([key,label,min,max,step])=>{const v=key.includes('.')?c[key.split('.')[0]][key.split('.')[1]]:c[key];return `<label class="engine-setting"><span>${label}</span><input type="number" data-config="${key}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`}).join('')}<div style="display:flex;gap:8px;margin-top:14px"><button type="button" class="refresh-btn" data-config-save>Guardar</button><button type="button" class="token-link" data-config-reset>Restablecer</button></div><div class="bio-foot" id="whoop-save-status"></div></div>`}
 function openWhoopSettings(){const dc=document.getElementById('dc'),dr=document.getElementById('dr');if(!dc||!dr)return;dc.innerHTML=whoopSettingsHtml();dr.scrollTop=0;document.body.classList.add('open')}
 function updateWhoopConfigFromPanel(){const dc=document.getElementById('dc');if(!dc)return;const next=WhoopSim.getConfig();dc.querySelectorAll('[data-config]').forEach(input=>{const key=input.dataset.config,v=Number(input.value);if(!Number.isFinite(v))return;if(key.includes('.')){const [a,b]=key.split('.');next[a][b]=v}else next[key]=v});WhoopSim.setConfig(next);const section=document.getElementById('hoy');if(section){const scroll=section.scrollTop;section.innerHTML=hoyHtml();section.scrollTop=scroll}}
