@@ -205,7 +205,7 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 .calibrar{display:flex;justify-content:flex-end;margin:-10px 0 8px}
 .fases-bar{display:flex;gap:2px;height:14px;border-radius:7px;overflow:hidden;margin:8px 0}.fases-bar i{min-width:2px}
 .fases-leg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:16px;font-size:11px}.fases-leg span{display:block;color:var(--s)}.fases-leg span i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}.fases-leg b{display:block;font-size:17px}.fases-leg small{color:var(--s)}
-.hm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.hm-card{background:var(--c2);border:1px solid var(--bd);border-radius:14px;padding:10px;min-width:0}.hm-card span,.hm-card>small{display:block;font-size:11px;color:var(--s)}.hm-card b{display:block;font-size:22px}.hm-card b small{font-size:11px;color:var(--s)}.hm-card em{display:block;font-style:normal;font-size:12px;font-weight:700;color:var(--s)}.hm-card em.ok{color:#30D158}.hm-card em.warn2{color:#FF9F0A}.hm-card em.bad{color:#FF453A}
+.hm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}.hm-card{background:var(--c2);border:1px solid var(--bd);border-radius:14px;padding:10px;min-width:0}.hm-card span,.hm-card>small{display:block;font-size:11px;color:var(--s)}.hm-card b{display:block;font-size:22px}.hm-card b small{font-size:11px;color:var(--s)}.hm-card em{display:block;font-style:normal;font-size:12px;font-weight:700;color:var(--s)}.hm-card em.ok{color:#30D158}.hm-card em.warn2{color:#FF9F0A}.hm-card em.bad{color:#FF453A}.hm-card svg.hm-spark{display:block;width:100%;height:30px;margin-top:6px;overflow:visible}
 </style></head><body><div class="w">
 <div class="top">
 <div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div>
@@ -610,6 +610,19 @@ function fasesSueno(f){
  const pct=v=>Math.round(v/suma*100);
  return `<div class="wellness-section-title">Fases del sueño</div><div class="fases-bar">${fases.map(([n,v,c])=>v?`<i style="flex:${v};background:${c}" title="${n} ${pct(v)}%"></i>`:"").join("")}</div><div class="fases-leg">${fases.map(([n,v,c])=>`<div><span><i style="background:${c}"></i>${n}</span><b>${v==null?"—":pct(v)+"%"}</b><small>${v==null?"sin dato":fmtSleep(v)}</small></div>`).join("")}</div>`;
 }
+function monitorSpark(f,filas,claves,val,base,clase,nombre){
+ const ini=addD(f,-13),dias=Array.from({length:14},(_,i)=>addD(ini,i));
+ const pts=dias.map((d,i)=>{const x=d<=HOY?filas.find(r=>r.f===d):null;return x?[i,datoDia(x,claves)]:null}).filter(p=>p&&p[1]!=null);
+ if(val!=null){if(pts.length&&pts[pts.length-1][0]===13)pts.pop();pts.push([13,val])}
+ if(!pts.length)return `<svg class="hm-spark" aria-hidden="true"></svg>`;
+ const hayBanda=base.length>=7,m=hayBanda?mean(base):0,d=hayBanda?sd(base)||0:0,ys=pts.map(p=>p[1]).concat(hayBanda?[m-d,m+d]:[]);
+ let lo=Math.min(...ys),hi=Math.max(...ys);if(hi===lo){lo-=1;hi+=1}
+ const X=i=>(4+i*192/13).toFixed(1),Y=v=>(26-(v-lo)/(hi-lo)*22).toFixed(1),col={ok:"#30D158",warn2:"#FF9F0A",bad:"#FF453A"}[clase]||"var(--s)";
+ const banda=hayBanda?`<rect x="0" y="${Y(m+d)}" width="200" height="${Math.max(Y(m-d)-Y(m+d),1).toFixed(1)}" rx="2" fill="var(--s)" opacity=".18"/>`:"";
+ const linea=pts.length>1?`<polyline points="${pts.map(p=>X(p[0])+","+Y(p[1])).join(" ")}" fill="none" stroke="var(--s)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`:"";
+ const punto=val!=null?`<path d="M${X(13)} ${Y(val)}h.01" stroke="${col}" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:"";
+ return `<svg class="hm-spark" viewBox="0 0 200 30" preserveAspectRatio="none" role="img" aria-label="${nombre}: últimos 14 días">${banda}${linea}${punto}</svg>`;
+}
 function monitorCard(f,nombre,claves,unidad,dec,arrastra){
  const filas=(Array.isArray(W)?W:[]).filter(x=>x&&x.f&&datoDia(x,claves)!=null);
  const reg=arrastra?filas.filter(x=>x.f<=f&&x.f>=addD(f,-14)).pop():filas.find(x=>x.f===f);
@@ -620,7 +633,7 @@ function monitorCard(f,nombre,claves,unidad,dec,arrastra){
   const m=mean(base),ds=sd(base)||0;pie=`Media ${m.toFixed(dec)} ± ${ds.toFixed(dec)} · ${base.length} d`;
   if(val!=null){const z=Math.abs(val-m)/Math.max(ds,Math.abs(m)*.01,.1);clase=z<=1.5?"ok":z<=2.5?"warn2":"bad";estado=z<=1.5?"● En rango":"● Fuera de rango"}
  }
- return `<div class="hm-card"><span>${nombre}</span><b>${val==null?"—":val.toFixed(dec)} <small>${unidad}</small></b><em class="${clase}">${estado}</em><small>${pie}</small></div>`;
+ return `<div class="hm-card"><span>${nombre}</span><b>${val==null?"—":val.toFixed(dec)} <small>${unidad}</small></b><em class="${clase}">${estado}</em><small>${pie}</small>${monitorSpark(f,filas,claves,val,base,clase,nombre)}</div>`;
 }
 function healthMonitor(f){
  const spo=["spO2","spo2","SpO2","spO2Avg"],hay=(Array.isArray(W)?W:[]).some(x=>x&&x.f<=f&&x.f>=addD(f,-30)&&datoDia(x,spo)!=null);
