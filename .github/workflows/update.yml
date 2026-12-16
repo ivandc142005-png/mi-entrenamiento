@@ -27,6 +27,7 @@ jobs:
       - name: Actualizar datos desde intervals.icu
         env:
           INTERVALS_API_KEY: ${{ secrets.INTERVALS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python actualizar.py
       - name: Guardar cambios
         run: |
