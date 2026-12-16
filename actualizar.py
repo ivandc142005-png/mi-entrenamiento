@@ -399,7 +399,7 @@ def workout_description(session, week_kind):
 
 
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
@@ -532,7 +532,6 @@ def _gemini_request(system_prompt, context):
         }],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "temperature": 0.25,
             "maxOutputTokens": 7000,
         },
     }
@@ -661,10 +660,10 @@ def _apply_gemini_to_week(fallback_plan, analysis, sessions, today):
             "descripcion_editor": item["descripcion"],
         })
     first_week["dias"] = days
-    first_week["origen"] = "Gemini API · gemini-2.5-flash"
+    first_week["origen"] = "Gemini API · gemini-3.5-flash-lite"
     first_week["analisis_diario"] = analysis
     fallback_plan["analisis_diario"] = analysis
-    fallback_plan["origen_planificacion"] = "Gemini API · gemini-2.5-flash"
+    fallback_plan["origen_planificacion"] = "Gemini API · gemini-3.5-flash-lite"
     return fallback_plan
 
 def _fallback_daily_analysis(wellness_detail, today, reason):
@@ -865,60 +864,131 @@ def sync_weekly_plan(plan, today):
     )
     return {"created": created, "updated": updated, "deleted": deleted}
 
+def _js_value_end(source, start, key):
+    """Devuelve el índice exclusivo del valor JS, admitiendo compuestos y escalares."""
+    i = start
+    while i < len(source) and source[i].isspace():
+        i += 1
+    if i >= len(source):
+        raise ValueError(f"Valor vacío para {key}")
+
+    first = source[i]
+    if first in ("'", '"', "`"):
+        quote = first
+        escaped = False
+        for j in range(i + 1, len(source)):
+            char = source[j]
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                return j + 1
+        raise ValueError(f"String sin cerrar para {key}")
+
+    if first in "[{":
+        stack = []
+        in_string = False
+        quote = ""
+        escaped = False
+        for j in range(i, len(source)):
+            char = source[j]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == quote:
+                    in_string = False
+                continue
+            if char in ("'", '"', "`"):
+                in_string = True
+                quote = char
+            elif char in "[{":
+                stack.append(char)
+            elif char in "]}":
+                if not stack:
+                    raise ValueError(f"Estructura inesperada para {key}")
+                opening = stack.pop()
+                if (opening, char) not in (("[", "]"), ("{", "}")):
+                    raise ValueError(f"Anidamiento inválido para {key}")
+                if not stack:
+                    return j + 1
+        raise ValueError(f"No se pudo delimitar la propiedad {key}")
+
+    # Escalar: termina en coma, cierre del objeto o comentario de línea.
+    j = i
+    in_string = False
+    while j < len(source):
+        char = source[j]
+        if char == "," or char in "}\n":
+            break
+        if char == "/" and j + 1 < len(source) and source[j + 1] in "/*":
+            break
+        j += 1
+    while j > i and source[j - 1].isspace():
+        j -= 1
+    if j == i:
+        raise ValueError(f"Valor inesperado para {key}")
+    return j
+
+
 def js_replace_property(source, key, value):
     # Sustituye una propiedad de nivel superior, respetando strings y anidamiento.
-    m=re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:",source)
-    if not m: raise ValueError(f"No encuentro la propiedad {key} en datos.js")
-    start=m.end(); i=start
-    while i<len(source) and source[i].isspace(): i+=1
-    if source[i] not in "[{": raise ValueError(f"Valor inesperado para {key}")
-    stack=[]; in_str=False; quote=''; escape=False
-    for j in range(i,len(source)):
-        c=source[j]
-        if in_str:
-            if escape: escape=False
-            elif c=='\\': escape=True
-            elif c==quote: in_str=False
-            continue
-        if c in ('"',"'",'`'):
-            in_str=True; quote=c; continue
-        if c in "[{": stack.append(c)
-        elif c in "]}":
-            if stack: stack.pop()
-            if not stack:
-                return source[:i]+json.dumps(value,ensure_ascii=False,separators=(",",":"))+source[j+1:]
-    raise ValueError(f"No se pudo delimitar la propiedad {key}")
+    m = re.search(r"(?m)^\s*" + re.escape(key) + r"\s*:", source)
+    if not m:
+        raise ValueError(f"No encuentro la propiedad {key} en datos.js")
+    start = m.end()
+    i = start
+    while i < len(source) and source[i].isspace():
+        i += 1
+    end = _js_value_end(source, i, key)
+    payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return source[:i] + payload + source[end:]
 
 
 def js_upsert_property(source, key, value):
     """Sustituye una propiedad de primer nivel o la añade al objeto DATOS."""
-    if re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:", source):
+    if re.search(r"(?m)^\s*" + re.escape(key) + r"\s*:", source):
         return js_replace_property(source, key, value)
-    root=re.search(r"window\.DATOS\s*=\s*\{", source)
+    root = re.search(r"window\.DATOS\s*=\s*\{", source)
     if not root:
         raise ValueError("No encuentro el objeto window.DATOS en datos.js")
-    start=root.end()-1
-    stack=[]; in_str=False; quote=''; escape=False; end=None
-    for j in range(start,len(source)):
-        c=source[j]
+    start = root.end() - 1
+    stack = []
+    in_str = False
+    quote = ""
+    escape = False
+    end = None
+    for j in range(start, len(source)):
+        char = source[j]
         if in_str:
-            if escape: escape=False
-            elif c=='\\': escape=True
-            elif c==quote: in_str=False
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == quote:
+                in_str = False
             continue
-        if c in ('\"', "'", '`'):
-            in_str=True; quote=c; continue
-        if c in "[{": stack.append(c)
-        elif c in "]}":
-            if stack: stack.pop()
+        if char in ('"', "'", "`"):
+            in_str = True
+            quote = char
+        elif char in "[{":
+            stack.append(char)
+        elif char in "]}":
+            if stack:
+                opening = stack.pop()
+                if (opening, char) not in (("[", "]"), ("{", "}")):
+                    raise ValueError("Anidamiento inválido en window.DATOS")
             if not stack:
-                end=j; break
+                end = j
+                break
     if end is None:
         raise ValueError("No se pudo localizar el cierre de window.DATOS")
-    payload=json.dumps(value,ensure_ascii=False,separators=(",",":"))
-    prefix=source[:end].rstrip()
-    comma="" if prefix.endswith("{") else ","
-    return prefix+comma+"\n"+key+":"+payload+"\n"+source[end:]
+    payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    prefix = source[:end].rstrip()
+    comma = "" if prefix.endswith("{") else ","
+    return prefix + comma + "\n" + key + ":" + payload + "\n" + source[end:]
 
 def mean_or_none(values):
     vals=[float(v) for v in values if v is not None and math.isfinite(float(v))]
@@ -1264,15 +1334,18 @@ for a in activities:
 # los últimos 42 días; el resto de streams detallados se limita a las 15 últimas.
 oldest42=now-datetime.timedelta(days=42)
 for activity_index, a in enumerate(activities):
+    act_id = a.get("id")
+    if not act_id:
+        continue
     f=date_of(a); typ=activity_type(a.get("type","")); seconds=int(number(a,"moving_time",default=0) or 0)
     key=f"{f}|{typ}|{seconds}"
-    try: s=get_streams(a.get("id"))
+    try: s=get_streams(act_id)
     except Exception as exc:
         print(f"Aviso: streams no disponibles para {a.get('name')}: {exc}",file=sys.stderr); continue
     stream_count+=1
-    if a.get("id") is not None and f >= (now-datetime.timedelta(days=2)).isoformat():
-        coach_streams[str(a["id"])]=s
-    lap_rows=laps_for(a.get("id"),s)
+    if f >= (now-datetime.timedelta(days=2)).isoformat():
+        coach_streams[str(act_id)]=s
+    lap_rows=laps_for(act_id,s)
     if lap_rows: laps[key]=lap_rows
 
     hr=s.get("heartrate",[]); watts=s.get("watts",[])
@@ -1566,7 +1639,7 @@ No inventes datos, no afirmes que una métrica falta si sí aparece y no confund
             "Analiza esta actividad y devuelve solo el comentario solicitado:\n" +
             json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         }]}],
-        "generationConfig": {"temperature": 0.35, "maxOutputTokens": 220}
+        "generationConfig": {"maxOutputTokens": 220}
     }
     request = urllib.request.Request(
         GEMINI_URL,
