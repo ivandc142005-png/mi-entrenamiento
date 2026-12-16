@@ -404,7 +404,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
 TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
-- Logística: Entre semana en Badajoz sin bici (solo correr y gym); bici de gravel en el pueblo (disponible viernes a martes).
+- Logística: Entre semana en Badajoz sin bici (solo correr y gym); bici de gravel en el pueblo (disponible viernes a domingo).
 - Objetivo principal: 114 Gravel Race Express (68 km, +484 m) el domingo 7 de marzo de 2027 (competitiva).
 - Fases de la temporada (Hoy es 16 dic 2026):
   * Base: hasta el 20 dic 2026.
@@ -422,7 +422,7 @@ TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
   * Carrera: Martes = calidad variada (series, cambios de ritmo, tempo; no solo Z2). Jueves = rodaje aeróbico.
   * Ciclismo (viernes, sábado, domingo): Viernes/Sábado = sesión de calidad o gravel técnico; Domingo = tirada larga estricta en Z2 (145-160 W, <145 bpm).
   * Límite estricto: Máximo 2 días duros/calidad por semana.
-- Qué vigilar (tendencias del atleta): Tiende a convertir los días suaves en moderados, encadenar sesiones duras y pasarse de vatios/ritmo en las tiradas largas (ej. domingo 72 km a 183 W fue demasiado duro). Vigilar gemelo (molestia previa en septiembre).
+- Qué vigilar (tendencias del atleta): Tiende a convertir los días suaves en moderados, encadenar sesiones duras y pasarse de vatios/ritmo en las tiradas largas (ej. domingo 72 km a 183 W fue demasiado duro).
 - Nutrición recordatorio: ~140 g proteína/día, 5 comidas, 60 g carbohidratos/hora en salidas largas de bici.
 """
 
@@ -516,8 +516,9 @@ def _recent_coach_context(activities, wellness_detail, today):
         ],
     }
 
+
 def _gemini_urlopen(request, timeout=90, attempts=3):
-    """POST a Gemini con reintentos (espera de 4 s y 8 s) ante fallos transitorios."""
+    """POST a Gemini con hasta 3 intentos y espera de 4 s ante errores transitorios."""
     for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -531,13 +532,17 @@ def _gemini_urlopen(request, timeout=90, attempts=3):
                 raise
             error = exc
         except TimeoutError as exc:
-            # Un timeout durante la lectura no llega envuelto en URLError.
             if attempt == attempts:
                 raise
             error = exc
-        wait = 4 * attempt
-        print(f"Aviso: Gemini falló ({error}); reintento {attempt + 1}/{attempts} en {wait} s.", file=sys.stderr)
-        time.sleep(wait)
+
+        print(
+            f"Aviso: Gemini falló ({error}); "
+            f"reintento {attempt + 1}/{attempts} en 4 s.",
+            file=sys.stderr
+        )
+        time.sleep(4)
+
 
 def _gemini_request(system_prompt, context):
     if not GEMINI_API_KEY:
@@ -765,7 +770,12 @@ def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan
         "si los datos aconsejan prudencia.\n"
         "- Si el pulso en reposo ha superado 52 bpm dos mañanas consecutivas, elimina toda calidad: "
         "todos los entrenamientos deben ser suaves o descanso y no incluyas intervalos, series, tempo, "
-        "umbral ni FTP.\n"
+        "umbral ni FTP.\n"  
+        "- Recovery Score >= 50 % significa recuperación válida (verde): "
+        "permite entrenar con normalidad según el plan y el resto de métricas. "
+        "Solo debes adaptar la carga o intensidad cuando el Recovery Score sea "
+        "inferior al 50 % o cuando el pulso en reposo supere 52 bpm dos mañanas "
+        "consecutivas. No interpretes un Recovery Score del 50 % como señal de fatiga.\n"
         "- Hoy y la fase se deducen de fecha_actual: Base hasta 2026-12-20; descarga 2026-12-21 a "
         "2026-12-27; construcción enero 2027; test específico 2027-02-13; tapering desde 2027-02-22.\n"
         "- En analisis_diario cruza sueño, VFC, pulso en reposo, CTL/ATL/Form y carga de las actividades "
@@ -1654,7 +1664,7 @@ def _generate_post_workout_comment(context):
     system_prompt = """Eres el entrenador personal de Iván. Redacta un análisis post-entrenamiento en español, cercano, directo y técnicamente riguroso.
 Devuelve exclusivamente un comentario de 3-4 frases y 60-80 palabras; no uses títulos, listas ni emojis.
 Evalúa la intensidad real y contrástala con el objetivo del día. Detecta expresamente si un rodaje o fondo que debía ser Z2 acabó en Z3 o más alto, usando el tiempo en zonas y los datos disponibles. Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
-Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-165 W y 138-143 bpm; fondo largo 145-160 W y pulso <145 bpm. FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Vigilar el gemelo. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
+Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-165 W y 138-143 bpm; fondo largo 145-160 W y pulso <145 bpm. FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
 No inventes datos, no afirmes que una métrica falta si sí aparece y no confundas datos no registrados con valores cero. Si la actividad es gimnasio, comenta los ejercicios, series y cargas detectados sin inventar el esfuerzo."""
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
