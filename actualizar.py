@@ -906,7 +906,13 @@ def _fallback_daily_analysis(wellness_detail, today, reason):
     hrv_values = [float(r["hrv"]) for r in rows[-7:] if r.get("hrv") is not None]
     sleep_avg = round(sum(sleep_values) / len(sleep_values), 2) if sleep_values else None
     hrv_avg = round(sum(hrv_values) / len(hrv_values), 1) if hrv_values else None
-    recommendation = "Descansar" if rhr_alert else "Adaptar"
+    recovery_score = number(latest, "recoveryScore")
+    if rhr_alert:
+        recommendation = "Descansar"
+    elif recovery_score is not None and recovery_score < 50:
+        recommendation = "Adaptar"
+    else:
+        recommendation = "Apretar"
     details = []
     if form is not None:
         details.append(f"Form {form:+.1f} (CTL {ctl}, ATL {atl})")
@@ -968,8 +974,9 @@ def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan
         "técnico solo si la fatiga y la recuperación lo permiten. No encadenes dos sesiones exigentes "
         "si los datos aconsejan prudencia.\n"
         "- Si el pulso en reposo ha superado 52 bpm dos mañanas consecutivas, elimina toda calidad: "
-        "todos los entrenamientos deben ser suaves o descanso y no incluyas intervalos, series, tempo, "
-        "umbral ni FTP.\n"
+        - REGLA DE RECUPERACIÓN: Recovery Score >= 50 % = recuperación válida (verde), entrenar con normalidad.
+        Solo recomendar Adaptar si Recovery Score < 50 % o si el pulso en reposo supera 52 bpm dos mañanas consecutivas.
+        No penalizar una recuperación válida por estar por debajo de otros valores de referencia.
         "- Hoy y la fase se deducen de fecha_actual: Base hasta 2026-12-20; descarga 2026-12-21 a "
         "2026-12-27; construcción enero 2027; test específico 2027-02-13; tapering desde 2027-02-22.\n"
         "- En analisis_diario cruza sueño, VFC, pulso en reposo, CTL/ATL/Form y carga de las actividades "
@@ -1947,8 +1954,12 @@ def _generate_post_workout_comment(context):
         raise RuntimeError("No está definida GEMINI_API_KEY.")
     system_prompt = """Eres el entrenador personal de Iván. Redacta un análisis post-entrenamiento en español, cercano, directo y técnicamente riguroso.
 Devuelve exclusivamente un comentario de 3-4 frases y 60-80 palabras; no uses títulos, listas ni emojis.
-Compara lo planificado (campo plan_del_dia) con lo ejecutado. Si hay varias sesiones planificadas, usa la que corresponda a esta actividad. Si tocaban series o intervalos en Z3, Z4 o Z5, evalúa la calidad y consistencia de las repeticiones (usa intervalos_ejecutados) y no trates esa intensidad como un exceso. Avisa de exceso de intensidad únicamente si el plan del día era suave, Z2 o recuperación y la sesión se fue a Z3 o más alto. Si plan_del_dia indica descanso o que no hay plan registrado, no inventes un objetivo ni avises de exceso respecto al plan. Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
-Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-165 W y 138-143 bpm; fondo largo 145-160 W y pulso <145 bpm. FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
+Compara lo planificado (campo plan_del_dia) con lo ejecutado. Si hay varias sesiones planificadas, usa la que corresponda a esta actividad. 
+Si tocaban series o intervalos en Z3, Z4 o Z5, evalúa la calidad y consistencia de las repeticiones (usa intervalos_ejecutados) y no trates esa intensidad como un exceso. 
+Avisa de exceso de intensidad únicamente si el plan del día era suave, Z2 o recuperación y la sesión se fue a Z3 o más alto. Si plan_del_dia indica descanso o que no hay plan registrado, no inventes un objetivo ni avises de exceso respecto al plan. 
+Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
+Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-174 W y 138-143 bpm; fondo largo 145-174 W y pulso <145 bpm. 
+FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
 No inventes datos, no afirmes que una métrica falta si sí aparece y no confundas datos no registrados con valores cero. Si la actividad es gimnasio, comenta los ejercicios, series y cargas detectados sin inventar el esfuerzo."""
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -1978,102 +1989,177 @@ No inventes datos, no afirmes que una métrica falta si sí aparece y no confund
     return comment
 
 
+
 def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
                                    coach_streams, wellness_detail, today,
                                    planned_events, previous_plan, current_plan):
-    """Analiza solo actividades nuevas de los últimos tres días y sincroniza el comentario."""
-    old_source = DATA_FILE.read_text(encoding="utf-8") if DATA_FILE.exists() else ""
-    old_rows = _read_js_array_property(old_source, "act")
-    old_by_id = {}
-    old_by_signature = {}
-    for row in old_rows:
-        if not isinstance(row, list) or len(row) < 16 or not safe_text(row[15]):
-            continue
-        comment = safe_text(row[15])
-        if len(row) > 16 and row[16] is not None:
-            old_by_id[str(row[16])] = comment
-        if len(row) > 4:
-            old_by_signature[(safe_text(row[0]), safe_text(row[1]), int(number({"v": row[4]}, "v", default=0) or 0))] = comment
+    """Analiza carrera y ciclismo de los últimos 3 días usando solo la descripción actual de intervals.icu."""
 
-    wellness_by_date = {row.get("date"): row for row in wellness_detail if row.get("date")}
+    wellness_by_date = {
+        row.get("date"): row
+        for row in wellness_detail
+        if row.get("date")
+    }
+
     cutoff = (today - datetime.timedelta(days=2)).isoformat()
     analysed = 0
     reused = 0
+
+    # Exclusivamente estos cinco tipos. Gimnasio y otras modalidades quedan fuera.
+    allowed_types = {
+        "Run", "TrailRun",
+        "Ride", "VirtualRide", "GravelRide"
+    }
+
     for activity in activities:
         day = date_of(activity)
+
         if not day or day < cutoff or day > today.isoformat():
             continue
+
         kind = safe_text(activity.get("type"))
-        if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide",
-                        "IndoorRide", "Run", "TrailRun", "VirtualRun"):
+        if kind not in allowed_types:
             continue
+
         activity_id = activity.get("id")
         if activity_id is None:
             continue
+
         activity_id = str(activity_id)
+
         try:
-            detail = api(f"/activity/{urllib.parse.quote(activity_id)}")
+            detail = api(
+                f"/activity/{urllib.parse.quote(activity_id)}"
+            )
             if not isinstance(detail, dict):
                 detail = activity
         except Exception as exc:
-            print(f"Aviso: no se pudo leer el detalle de {activity_id} para Coach IA: {exc}", file=sys.stderr)
+            print(
+                f"Aviso: no se pudo leer el detalle de {activity_id}: {exc}",
+                file=sys.stderr
+            )
             detail = activity
+
         merged = {**activity, **detail}
-        description = safe_text(
-            merged.get("description") or merged.get("icu_athlete_notes")
-            or merged.get("athlete_notes") or merged.get("notes")
-        )
+
+        # La descripción actual de intervals.icu es la única fuente
+        # válida para saber si ya existe un comentario Coach IA.
+        description = safe_text(merged.get("description"))
+
         activity_name = safe_text(merged.get("name")) or "Actividad"
-        original_description = re.split(r"(?:🤖\s*)?\[Coach IA\]\s*:", description, maxsplit=1, flags=re.I)[0].rstrip()
+
+        # Guardar las notas originales sin el bloque Coach IA.
+        original_description = re.split(
+            r"(?:🤖\s*)?\[Coach IA\]\s*:",
+            description,
+            maxsplit=1,
+            flags=re.I
+        )[0].rstrip()
+
         if original_description:
             notes[f"{day}|{activity_name}"] = original_description
+
+        # No se consulta datos.js ni se recuperan comentarios antiguos.
         comment = _coach_comment_from_description(description)
-        if comment:
-            reused += 1
-        else:
-            row = activity_rows_by_id.get(activity_id)
-            signature = (day, activity_type(kind), int(number(merged, "moving_time", default=0) or 0))
-            comment = old_by_id.get(activity_id) or old_by_signature.get(signature) or ""
-            if comment:
-                reused += 1
-            else:
-                try:
-                    context = _coach_activity_payload(
-                        merged, coach_streams.get(activity_id, {}),
-                        wellness_by_date.get(day), description
-                    )
-                    context["plan_del_dia"] = _planned_for_activity(
-                        merged, planned_events, previous_plan, current_plan
-                    )
-                    # Mismas claves que usa el bucle de streams para guardar las vueltas.
-                    lap_key = f"{day}|{activity_type(kind)}|{int(number(activity, 'moving_time', default=0) or 0)}"
-                    context["intervalos_ejecutados"] = [
-                        {"tramo": r[0], "segundos": r[1], "metros": r[2], "velocidad_media_ms": r[3],
-                         "potencia_media_W": r[6], "FC_media_bpm": r[9], "FC_maxima_bpm": r[11]}
-                        for r in laps.get(lap_key, [])
-                    ] or None
-                    comment = _generate_post_workout_comment(context)
-                    analysed += 1
-                except Exception as exc:
-                    print(f"Aviso: no se pudo generar Coach IA para {activity_id}: {exc}", file=sys.stderr)
-                    comment = ""
+
+        row = activity_rows_by_id.get(activity_id)
+
+        # Limpiar cualquier comentario antiguo que pudiera permanecer
+        # en la fila de datos.js.
+        if row is not None:
+            while len(row) <= 16:
+                row.append(None)
+            row[15] = None
+            row[16] = activity_id
 
         if comment:
-            # La descripción original se conserva íntegra; solo se añade el bloque IA si aún no existe.
-            if not _coach_comment_from_description(description):
-                updated_description = (description.rstrip() + "\n\n" if description.strip() else "") + "🤖 [Coach IA]: " + comment
-                try:
-                    api_request(f"/activity/{urllib.parse.quote(activity_id)}", "PUT",
-                                {"description": updated_description})
-                except Exception as exc:
-                    print(f"Aviso: no se pudo guardar Coach IA en intervals.icu para {activity_id}: {exc}", file=sys.stderr)
-            row = activity_rows_by_id.get(activity_id)
-            if row is not None:
-                while len(row) <= 16:
-                    row.append(None)
-                row[15] = comment
-                row[16] = activity_id
-    print(f"Coach IA: {analysed} análisis nuevos, {reused} comentarios reutilizados (últimos 3 días).")
+            # La descripción actual ya contiene [Coach IA].
+            # Se reutiliza y no se llama a Gemini.
+            reused += 1
+
+        else:
+            try:
+                context = _coach_activity_payload(
+                    merged,
+                    coach_streams.get(activity_id, {}),
+                    wellness_by_date.get(day),
+                    description
+                )
+
+                # Cruce explícito con el entrenamiento planificado
+                # para la fecha de esta actividad.
+                context["plan_del_dia"] = _planned_for_activity(
+                    merged,
+                    planned_events,
+                    previous_plan,
+                    current_plan
+                )
+
+                # Añadir los intervalos ejecutados cuando estén disponibles.
+                lap_key = (
+                    f"{day}|{activity_type(kind)}|"
+                    f"{int(number(activity, 'moving_time', default=0) or 0)}"
+                )
+
+                context["intervalos_ejecutados"] = [
+                    {
+                        "tramo": r[0],
+                        "segundos": r[1],
+                        "metros": r[2],
+                        "velocidad_media_ms": r[3],
+                        "potencia_media_W": r[6],
+                        "FC_media_bpm": r[9],
+                        "FC_maxima_bpm": r[11]
+                    }
+                    for r in laps.get(lap_key, [])
+                ] or None
+
+                comment = _generate_post_workout_comment(context)
+                analysed += 1
+
+            except Exception as exc:
+                print(
+                    f"Aviso: no se pudo generar Coach IA para {activity_id}: {exc}",
+                    file=sys.stderr
+                )
+                comment = ""
+
+        if not comment:
+            continue
+
+        # Guardado en intervals.icu: conservar toda la descripción existente
+        # y añadir el comentario únicamente cuando no exista ya.
+        if not _coach_comment_from_description(description):
+            updated_description = (
+                description.rstrip() + "\n\n"
+                if description.strip() else ""
+            ) + "🤖 [Coach IA]: " + comment
+
+            try:
+                api_request(
+                    f"/activity/{urllib.parse.quote(activity_id)}",
+                    "PUT",
+                    {"description": updated_description}
+                )
+            except Exception as exc:
+                print(
+                    f"Aviso: no se pudo guardar Coach IA en intervals.icu "
+                    f"para {activity_id}: {exc}",
+                    file=sys.stderr
+                )
+
+        # Guardar el comentario limpio en la fila de actividad de datos.js.
+        # En este archivo act se representa mediante arrays: el índice 15
+        # es el campo coachComment y el 16 conserva el ID de intervals.icu.
+        if row is not None:
+            row[15] = comment
+            row[16] = activity_id
+
+    print(
+        f"Coach IA: {analysed} análisis nuevos, "
+        f"{reused} comentarios reutilizados (últimos 3 días)."
+    )
+
 
 
 plan_semanal=build_weekly_plan(wellness_rows,now)
