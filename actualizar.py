@@ -974,9 +974,9 @@ def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan
         "técnico solo si la fatiga y la recuperación lo permiten. No encadenes dos sesiones exigentes "
         "si los datos aconsejan prudencia.\n"
         "- Si el pulso en reposo ha superado 52 bpm dos mañanas consecutivas, elimina toda calidad: "
-        - REGLA DE RECUPERACIÓN: Recovery Score >= 50 % = recuperación válida (verde), entrenar con normalidad.
-        Solo recomendar Adaptar si Recovery Score < 50 % o si el pulso en reposo supera 52 bpm dos mañanas consecutivas.
-        No penalizar una recuperación válida por estar por debajo de otros valores de referencia.
+        "- REGLA DE RECUPERACIÓN: Recovery Score >= 50 % = recuperación válida (verde), entrenar con normalidad."
+        "Solo recomendar Adaptar si Recovery Score < 50 % o si el pulso en reposo supera 52 bpm dos mañanas consecutivas."
+        "No penalizar una recuperación válida por estar por debajo de otros valores de referencia."
         "- Hoy y la fase se deducen de fecha_actual: Base hasta 2026-12-20; descarga 2026-12-21 a "
         "2026-12-27; construcción enero 2027; test específico 2027-02-13; tapering desde 2027-02-22.\n"
         "- En analisis_diario cruza sueño, VFC, pulso en reposo, CTL/ATL/Form y carga de las actividades "
