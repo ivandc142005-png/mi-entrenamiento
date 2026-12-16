@@ -549,7 +549,9 @@ def _gemini_request(system_prompt, context):
             "parts": [{"text": (
                 "Analiza los siguientes datos reales de intervals.icu y genera el JSON solicitado. "
                 "No inventes métricas que falten. La semana a planificar es lunes-domingo de la fecha actual. "
-                "Si hoy ya ha pasado un día de entrenamiento, no generes ese entrenamiento retrospectivamente.\n\n"
+                "Si hoy ya ha pasado un día de entrenamiento, no generes ese entrenamiento retrospectivamente. "
+                "Todos los días activos pendientes (martes y jueves para Run; viernes, sábado y domingo para Ride) "
+                "deben incluir obligatoriamente titulo no vacío y bloques en sintaxis Workout Builder ('- Nm ...').\n\n"
                 + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
             )}]
         }],
@@ -585,6 +587,186 @@ def _gemini_request(system_prompt, context):
             raise
         return json.loads(text_response[start:end + 1])
 
+_RUN_ZONE_HR = {
+    1: "Z1 HR (115-124 bpm)",
+    2: "Z2 HR (125-154 bpm)",
+    3: "Z3 HR (155-169 bpm)",
+    4: "Z4 HR (170-184 bpm)",
+    5: "Z5 HR (185-195 bpm)",
+}
+
+_RIDE_ZONE_W = {
+    1: "Z1 (110-130 W)",
+    2: "Z2 (150-165 W)",
+    3: "Z3 (175-205 W)",
+    4: "Z4 (210-232 W)",
+    5: "Z5 (245-275 W)",
+}
+
+def _extract_raw_blocks_text(item):
+    """Extrae texto de bloques desde 'bloques' (str o list) y 'descripcion'."""
+    chunks = []
+    raw_blocks = item.get("bloques")
+    if isinstance(raw_blocks, str) and raw_blocks.strip():
+        chunks.append(safe_text(raw_blocks))
+    elif isinstance(raw_blocks, list):
+        lines = []
+        for entry in raw_blocks:
+            if isinstance(entry, str):
+                txt = safe_text(entry)
+                if txt:
+                    lines.append(txt)
+            elif isinstance(entry, dict):
+                header = safe_text(entry.get("titulo") or entry.get("nombre") or entry.get("bloque"))
+                if header:
+                    lines.append(header)
+                steps = entry.get("steps") or entry.get("pasos") or []
+                if isinstance(steps, list):
+                    for st in steps:
+                        st_txt = safe_text(st.get("texto") if isinstance(st, dict) else st)
+                        if st_txt:
+                            lines.append(st_txt if st_txt.startswith("-") else "- " + st_txt)
+        if lines:
+            chunks.append("\n".join(lines))
+    raw_desc = safe_text(item.get("descripcion"))
+    if raw_desc and raw_desc not in chunks:
+        chunks.append(raw_desc)
+    return "\n\n".join(chunks).strip()
+
+def _normalize_workout_syntax(text):
+    """Normaliza variantes menores de sintaxis Workout Builder a '- Nm ...'."""
+    if not text:
+        return ""
+    out_lines = []
+    for raw in str(text).replace("\r\n", "\n").replace("\r", "\n").splitlines():
+        line = raw.strip()
+        if not line:
+            out_lines.append("")
+            continue
+        # Viñetas '*' o '•' seguidas de duración -> '-'
+        line = re.sub(r"^[•*]\s*(?=\d+(?:[.,]\d+)?\s*(?:m|min|mins|minutos)\b)", "- ", line, flags=re.I)
+        # '- 35 min ...' -> '- 35m ...'
+        line = re.sub(r"^([-]\s*\d+(?:[.,]\d+)?)\s*(?:mins?|minutos)\b", r"\1m", line, flags=re.I)
+        out_lines.append(line)
+    return "\n".join(out_lines).strip()
+
+def _infer_duration_minutes(item, title, description, sport, weekday, resting_alert):
+    """Estima la duración en minutos desde campos explícitos, texto o valores por defecto."""
+    explicit = number(item, "duracion_min", "minutos", "duration_min")
+    if explicit is not None and math.isfinite(explicit) and explicit > 0:
+        return max(20, int(round(explicit)))
+    for candidate in (item.get("duracion"), title, description):
+        secs = duration_seconds(candidate) if candidate else None
+        if secs and secs >= 15 * 60:
+            return int(round(secs / 60))
+    if sport == "Run":
+        if weekday == 1:
+            return 35 if resting_alert else 45
+        return 30 if resting_alert else 40
+    if weekday == 4:
+        return 50 if resting_alert else 60
+    if weekday == 5:
+        return 75 if resting_alert else 120
+    return 75 if resting_alert else 120
+
+def _infer_zone_number(item, title, description, sport, weekday, resting_alert):
+    """Determina la zona principal (1-5) respetando siempre las reglas de seguridad."""
+    if resting_alert or (sport == "Ride" and weekday == 6):
+        return 2
+    hint = " ".join(filter(None, [
+        safe_text(item.get("zona_principal")),
+        safe_text(item.get("zona")),
+        safe_text(item.get("intensidad")),
+        title,
+        description,
+    ]))
+    z_match = re.search(r"\bZ([1-5])\b", hint, re.I)
+    if z_match:
+        return int(z_match.group(1))
+    if re.search(r"\b(regenerativ\w*|soltar|muy suave)\b", hint, re.I):
+        return 1
+    if re.search(r"\b(series?|intervalos?|umbral|ftp|vo2|calidad)\b", hint, re.I):
+        return 4 if sport == "Run" else 3
+    if re.search(r"\btempo\b", hint, re.I):
+        return 3
+    return 2
+
+def _synthesize_workout_blocks(sport, day, title, description, item, resting_alert):
+    """Construye bloques Workout Builder válidos a partir de duración/zona cuando faltan pasos."""
+    weekday = day.weekday()
+    total_min = _infer_duration_minutes(item, title, description, sport, weekday, resting_alert)
+    zone = _infer_zone_number(item, title, description, sport, weekday, resting_alert)
+    warmup = min(15, max(5, round(total_min * 0.15)))
+    cooldown = min(10, max(5, round(total_min * 0.12)))
+    main_min = max(10, total_min - warmup - cooldown)
+
+    if sport == "Run":
+        main_target = _RUN_ZONE_HR.get(zone, _RUN_ZONE_HR[2])
+        main_label = "Bloque principal" if zone >= 3 else "Rodaje aeróbico"
+        blocks = [
+            f"Calentamiento\n- {warmup}m {_RUN_ZONE_HR[1]}",
+            f"{main_label}\n- {main_min}m {main_target}",
+            f"Vuelta a la calma\n- {cooldown}m {_RUN_ZONE_HR[1]}",
+        ]
+    elif weekday == 6:
+        blocks = [
+            f"Calentamiento\n- {warmup}m {_RIDE_ZONE_W[1]}",
+            f"Fondo aeróbico\n- {main_min}m Z2 (145-160 W)",
+            f"Vuelta a la calma\n- {cooldown}m {_RIDE_ZONE_W[1]}",
+            "Notas: pulso techo <145 bpm · 60 g CH/h.",
+        ]
+    else:
+        main_target = _RIDE_ZONE_W.get(zone, _RIDE_ZONE_W[2])
+        main_label = "Bloque principal" if zone >= 3 else "Fondo aeróbico"
+        blocks = [
+            f"Calentamiento\n- {warmup}m {_RIDE_ZONE_W[1]}",
+            f"{main_label}\n- {main_min}m {main_target}",
+            f"Vuelta a la calma\n- {cooldown}m {_RIDE_ZONE_W[1]}",
+        ]
+
+    synthesized = "\n\n".join(blocks)
+    if description and not re.search(r"(?m)^\s*-\s*\d+(?:[.,]\d+)?m\b", description):
+        synthesized += f"\n\nNotas: {description}"
+    return synthesized
+
+def _normalize_step_targets(sport, weekday, description):
+    """Completa anotaciones de HR/W en pasos '- Nm ...' si faltan rangos explícitos."""
+    lines = []
+    for raw in description.splitlines():
+        line = raw.strip()
+        if line.startswith("-"):
+            z_match = re.search(r"\bZ([1-5])\b", line, re.I)
+            z_num = int(z_match.group(1)) if z_match else 2
+            if sport == "Run":
+                if "bpm" not in line.lower():
+                    target = _RUN_ZONE_HR.get(z_num, _RUN_ZONE_HR[2])
+                    if re.search(r"\bZ[1-5](?:\s+HR)?\b", line, re.I):
+                        line = re.sub(r"\bZ[1-5](?:\s+HR)?\b", target, line, count=1, flags=re.I)
+                    else:
+                        line = f"{line} {target}"
+                elif "HR" not in line:
+                    line = re.sub(r"\bZ([1-5])\b", r"Z\1 HR", line, count=1, flags=re.I)
+            else:
+                if "W" not in line:
+                    if weekday == 6 and z_num == 2:
+                        target = "Z2 (145-160 W)"
+                    else:
+                        target = _RIDE_ZONE_W.get(z_num, _RIDE_ZONE_W[2])
+                    if re.search(r"\bZ[1-5]\b", line, re.I):
+                        line = re.sub(r"\bZ[1-5]\b", target, line, count=1, flags=re.I)
+                    else:
+                        line = f"{line} {target}"
+        lines.append(line)
+    result = "\n".join(lines)
+    if sport == "Ride" and weekday == 6:
+        if "145-160 W" not in result and re.search(r"145\s*-\s*160\s*W", result):
+            result = re.sub(r"145\s*-\s*160\s*W", "145-160 W", result)
+        if "<145 bpm" not in result and re.search(r"<\s*145\s*bpm", result, re.I):
+            result = re.sub(r"<\s*145\s*bpm", "<145 bpm", result, flags=re.I)
+        if "60 g CH/h" not in result and re.search(r"60\s*g\s*(?:CH|HC|hidratos|carbohidratos)/h", result, re.I):
+            result = re.sub(r"60\s*g\s*(?:CH|HC|hidratos|carbohidratos)/h", "60 g CH/h", result, flags=re.I)
+    return result
+
 def _validate_gemini_plan(result, today, context):
     if not isinstance(result, dict):
         raise ValueError("La respuesta Gemini no es un objeto JSON.")
@@ -598,6 +780,13 @@ def _validate_gemini_plan(result, today, context):
     normalized = []
     hard_days = set()
     allowed_weekdays = {"Run": {1, 3}, "Ride": {4, 5, 6}}
+    default_titles = {
+        ("Run", 1): "Carrera de calidad controlada",
+        ("Run", 3): "Rodaje aeróbico Z2",
+        ("Ride", 4): "Ciclismo · activación aeróbica",
+        ("Ride", 5): "Ciclismo · fondo gravel",
+        ("Ride", 6): "Ciclismo · tirada larga Z2",
+    }
     hard_pattern = re.compile(
         r"\b(series?|intervalos?|tempo|umbral|FTP|VO2|max(?:imo)?|Z4|Z5|calidad)\b",
         re.I
@@ -607,20 +796,32 @@ def _validate_gemini_plan(result, today, context):
             raise ValueError(f"Entrenamiento {index + 1} no es un objeto.")
         day = datetime.date.fromisoformat(safe_text(item.get("fecha")))
         sport = safe_text(item.get("deporte"))
-        title = safe_text(item.get("titulo"))
-        description = safe_text(item.get("descripcion"))
+        title = safe_text(item.get("titulo") or item.get("nombre"))
+        raw_text = _extract_raw_blocks_text(item)
+        description = _normalize_workout_syntax(raw_text)
         load = item.get("carga_estimada")
         if day < today or day < monday or day > sunday:
             raise ValueError(f"Fecha fuera de la semana futura: {day}.")
         if sport not in ("Run", "Ride") or day.weekday() not in allowed_weekdays[sport]:
             raise ValueError(f"Deporte/día no permitido: {sport} {day}.")
-        if not title or not description or not re.search(r"(?m)^\s*-\s*\d+(?:[.,]\d+)?m\b", description):
-            raise ValueError(f"Falta título o estructura de bloques en {day}.")
-        if not isinstance(load, (int, float)) or not math.isfinite(float(load)) or float(load) < 0:
-            raise ValueError(f"carga_estimada no válida en {day}.")
+        if not title and description:
+            first_non_step = next(
+                (ln.strip() for ln in description.splitlines() if ln.strip() and not ln.strip().startswith("-")),
+                ""
+            )
+            title = first_non_step[:80] if first_non_step else default_titles.get((sport, day.weekday()), "")
+        if not title:
+            raise ValueError(f"Falta título en {day}.")
+        if not description or not re.search(r"(?m)^\s*-\s*\d+(?:[.,]\d+)?m\b", description):
+            description = _synthesize_workout_blocks(sport, day, title, description, item, resting_alert)
+            print(f"Aviso: bloques Workout Builder completados automáticamente en {day} ({title}).", file=sys.stderr)
+        description = _normalize_step_targets(sport, day.weekday(), description)
         steps = [line.strip() for line in description.splitlines() if line.strip().startswith("-")]
         if not steps:
             raise ValueError(f"El entrenamiento {day} no contiene pasos.")
+        if not isinstance(load, (int, float)) or not math.isfinite(float(load)) or float(load) <= 0:
+            _, est_secs, est_load = parse_workout_structure(description)
+            load = float(est_load) if est_load else round(max(20.0, (est_secs or 2400) / 60.0 * 0.85), 1)
         if sport == "Run":
             if any("HR" not in step or "bpm" not in step for step in steps):
                 raise ValueError(f"Carrera {day}: todos los bloques deben prescribir pulso y bpm.")
@@ -748,16 +949,19 @@ def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan
         + "\nREGLAS DE SALIDA Y PLANIFICACIÓN:\n"
         "- Devuelve exclusivamente un objeto JSON válido, sin Markdown ni comentarios, con exactamente "
         "dos claves principales: analisis_diario (string en español) y plan_semanal (array de entrenamientos).\n"
-        "- Cada elemento de plan_semanal contiene fecha (YYYY-MM-DD), deporte (Run o Ride), titulo, "
-        "carga_estimada (número) y descripcion (string con bloques del editor de intervals.icu).\n"
-        "- Planifica solo la semana actual lunes-domingo y nunca fechas anteriores a hoy. "
-        "No incluyas gimnasio ni otros deportes.\n"
-        "- Run solo martes (sesión variada de calidad cuando proceda) y jueves (rodaje aeróbico). "
-        "Cada paso de carrera usa formato '- Nm Zx HR (rango bpm)'. Rangos: Z1 (<125 bpm; puedes escribir "
-        "115-124 bpm), Z2 (125-154 bpm), Z3 (155-169 bpm), Z4 (170-184 bpm), Z5 (>184 bpm).\n"
-        "- Ride solo viernes, sábado y domingo. En bicicleta cada paso debe incluir un rango explícito "
-        "en vatios, por ejemplo '- 90m Z2 (145-160 W)' o '- 40m Z2 (150-165 W)'. No uses solo nombres "
-        "de zona sin vatios. No inventes zonas fisiológicas no definidas.\n"
+        "- Planifica TODOS los días activos de entrenamiento pendientes de la semana actual (de fecha_actual "
+        "al domingo, sin fechas pasadas ni gimnasio): martes y jueves para Run; viernes, sábado y domingo para Ride.\n"
+        "- Cada elemento de plan_semanal DEBE incluir obligatoriamente: fecha (YYYY-MM-DD), deporte (Run o Ride), "
+        "titulo (string no vacío), duracion_min (entero), zona_principal (ej. Z2 o Z4), carga_estimada (número positivo), "
+        "bloques (string con bloques en sintaxis Workout Builder) y descripcion (mismo texto estructurado en sintaxis Workout Builder).\n"
+        "- Sintaxis Workout Builder OBLIGATORIA en bloques y descripcion: cada tramo debe empezar en línea nueva con "
+        "'- <minutos>m ...' (nunca omitas las líneas '- Nm ...' ni las sustituyas por prosa suelta).\n"
+        "- Run solo martes (calidad variada cuando proceda) y jueves (rodaje aeróbico). Cada paso de carrera usa "
+        "'- Nm Zx HR (rango bpm)' con rangos exactos: Z1 HR (115-124 bpm), Z2 HR (125-154 bpm), Z3 HR (155-169 bpm), "
+        "Z4 HR (170-184 bpm), Z5 HR (185-195 bpm). Ejemplo obligatorio para jueves:\n"
+        "  Calentamiento\n  - 8m Z1 HR (115-124 bpm)\n\n  Rodaje aeróbico\n  - 25m Z2 HR (125-154 bpm)\n\n  Vuelta a la calma\n  - 7m Z1 HR (115-124 bpm)\n"
+        "- Ride solo viernes, sábado y domingo. En bicicleta cada paso debe empezar con '- Nm ' e incluir un rango explícito "
+        "en vatios, por ejemplo '- 10m Z1 (110-130 W)' o '- 45m Z2 (150-165 W)'. No uses solo nombres de zona sin vatios.\n"
         "- Si hay Ride el domingo, debe ser tirada larga estricta Z2 con '- ... Z2 (145-160 W)' y en "
         "las notas finales incluir literalmente 'pulso techo <145 bpm' y '60 g CH/h'.\n"
         "- Máximo dos días duros/calidad en toda la semana. Viernes/sábado pueden ser calidad o gravel "
@@ -1898,4 +2102,4 @@ source=js_upsert_property(source,"planSemanal",plan_semanal)
 source=js_upsert_property(source,"analisisDiario",analisis_diario)
 source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
 DATA_FILE.write_text(source,encoding="utf-8")
-print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {sum(1 for x in wellness_detail if x.get("remSecs") is not None or x.get("deepSecs") is not None)} días con fases de sueño, {stream_count} streams, {len(series)} series, curva de potencia 42 días y {len(gym_sessions)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}; sincronización de calendario: {calendar_sync}.")
+print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {sum(1 for x in wellness_detail if x.get('remSecs') is not None or x.get('deepSecs') is not None)} días con fases de sueño, {stream_count} streams, {len(series)} series, curva de potencia 42 días y {len(gym_sessions)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}; sincronización de calendario: {calendar_sync}.")

@@ -1,4 +1,3 @@
-
 /* Motor matemático de recuperación y sueño. JavaScript puro, sin módulos ni dependencias. */
 (function (global) {
   'use strict';
@@ -16,6 +15,12 @@
     },
 
     recoveryBias: 0.45,
+
+    recoveryThresholds: {
+      optimal: 50,
+      moderate: 34,
+      rhrMax: 52
+    },
 
     sleepBaseMin: 465,
     strainKappa: 3.5,
@@ -175,6 +180,7 @@
 
     [
       'recoveryWeights',
+      'recoveryThresholds',
       'sleepWeights',
       'sleepWeightsWithStress',
       'strainCurve'
@@ -190,6 +196,8 @@
 
     out.alpha = clamp(out.alpha, 0.001, 0.5);
     out.sleepBaseMin = clamp(out.sleepBaseMin, 300, 720);
+    out.recoveryThresholds.optimal = clamp(out.recoveryThresholds.optimal, 1, 99);
+    out.recoveryThresholds.moderate = clamp(out.recoveryThresholds.moderate, 0, out.recoveryThresholds.optimal - 1);
 
     return out;
   }
@@ -201,6 +209,60 @@
 
   function getConfig() {
     return clone(CONFIG);
+  }
+
+  // Clasifica el porcentaje de recuperación según los umbrales calibrados:
+  // Verde (>= 50%): Óptimo / Entrenar normal
+  // Ámbar (34% - 49% o pulso en reposo > 52 bpm dos días seguidos): Moderado / Vigilar sensaciones / Adaptar
+  // Rojo (< 34%): Bajo / Recuperar
+  function classifyRecovery(score, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const thr = CONFIG.recoveryThresholds || DEFAULTS.recoveryThresholds;
+    const greenMin = Number.isFinite(Number(thr.optimal)) ? Number(thr.optimal) : 50;
+    const amberMin = Number.isFinite(Number(thr.moderate)) ? Number(thr.moderate) : 34;
+    const rhrTwoDaysHigh = Boolean(opts.rhrTwoDaysHigh);
+
+    if (!finite(score)) {
+      return {
+        zone: 'unknown',
+        label: 'Sin datos',
+        status: 'Sin datos suficientes',
+        advice: 'Sin datos',
+        color: '#9aa3b8'
+      };
+    }
+
+    const v = Number(score);
+
+    if (v < amberMin) {
+      return {
+        zone: 'red',
+        label: 'Baja',
+        status: 'Bajo · Recuperar',
+        advice: 'Recuperar',
+        color: '#FF453A'
+      };
+    }
+
+    if (v < greenMin || rhrTwoDaysHigh) {
+      return {
+        zone: 'amber',
+        label: 'Moderada',
+        status: rhrTwoDaysHigh && v >= greenMin
+          ? 'Adaptar · Pulso >52 bpm (2 d)'
+          : 'Moderado · Vigilar sensaciones',
+        advice: 'Adaptar',
+        color: '#FF9F0A'
+      };
+    }
+
+    return {
+      zone: 'green',
+      label: 'Óptima',
+      status: 'Óptimo · Entrenar normal',
+      advice: 'Entrenar normal',
+      color: '#30D158'
+    };
   }
 
   // Recupera la configuración guardada en el navegador.
@@ -217,6 +279,15 @@
         // personalizado distinto de 0.25 que el usuario haya configurado.
         if (saved && Number(saved.recoveryBias) === 0.25) {
           saved.recoveryBias = DEFAULTS.recoveryBias;
+        }
+
+        // Migra los umbrales antiguos (67 / 34) a los nuevos umbrales calibrados (50 / 34).
+        if (
+          saved &&
+          saved.recoveryThresholds &&
+          Number(saved.recoveryThresholds.optimal) === 67
+        ) {
+          saved.recoveryThresholds.optimal = DEFAULTS.recoveryThresholds.optimal;
         }
 
         setConfig(saved);
@@ -687,14 +758,32 @@
               CONFIG.recoveryBias
             );
 
+      const recoveryClamped =
+        recovery == null
+          ? null
+          : clamp(recovery, 0, 100);
+
+      const rhrMax = Number((CONFIG.recoveryThresholds || DEFAULTS.recoveryThresholds).rhrMax) || 52;
+      const rhrTwoDaysHigh = Boolean(
+        i > 0 &&
+        finite(r.rhr) &&
+        finite(rows[i - 1].rhr) &&
+        Number(r.rhr) > rhrMax &&
+        Number(rows[i - 1].rhr) > rhrMax
+      );
+
+      const recoveryClass = classifyRecovery(recoveryClamped, { rhrTwoDaysHigh });
+
       // Resultado diario.
       const output = {
         date: r.date,
 
-        recovery:
-          recovery == null
-            ? null
-            : clamp(recovery, 0, 100),
+        recovery: recoveryClamped,
+        recoveryZone: recoveryClass.zone,
+        recoveryStatus: recoveryClass.status,
+        recoveryAdvice: recoveryClass.advice,
+        recoveryColor: recoveryClass.color,
+        rhrTwoDaysHigh,
 
         sleep:
           sleep == null
@@ -766,6 +855,7 @@
     loadConfig,
     saveConfig,
     resetConfig,
+    classifyRecovery,
     compute,
     strainFromLoad,
     normalCdf
@@ -786,4 +876,3 @@
   loadConfig();
 
 })(window);
-
