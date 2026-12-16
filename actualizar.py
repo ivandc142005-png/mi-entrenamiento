@@ -404,7 +404,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
 TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
-- Logística: Entre semana en Badajoz sin bici (solo correr y gym); bici de gravel en el pueblo (disponible viernes a martes).
+- Logística: Entre semana en Badajoz sin bici (solo correr y gym); bici de gravel en el pueblo (disponible viernes a domingo).
 - Objetivo principal: 114 Gravel Race Express (68 km, +484 m) el domingo 7 de marzo de 2027 (competitiva).
 - Fases de la temporada (Hoy es 16 dic 2026):
   * Base: hasta el 20 dic 2026.
@@ -415,12 +415,12 @@ TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
 - Hitos y marcas: Media maratón en 1:54:41 (173 bpm medios). Mejor bici: 94 km / +870 m en 4 h. Series 5x800m a 3:48/km.
 - FTP actual: 232 W (test reciente de 244 W x 0.95).
 - Zonas de Pulso (Carrera): Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184. (Marcador de referencia: rodaje Z2 a ~6:07/km con ~144 bpm).
-- Zonas en Bici (Potencia + Pulso): Z2 = 150-165 W (pulso 138-143 bpm). Tirada larga Z2 domingo = 145-160 W (pulso máx 145 bpm).
+- Zonas en Bici (Potencia + Pulso): Z1 = 0-128 W, Z2= 128-174 W, Z3 = 174-209 W, Z4= 209-244 W, Z5 = 244-279 W, Z6 = 279-349 W, Z7 > 349 W
 - Reposo normal: 47-49 bpm. REGLA CRÍTICA: Si el pulso en reposo supera 52 bpm dos mañanas seguidas, eliminar toda calidad.
 - Estructura semanal fija:
   * Gimnasio (4 días: lunes, martes, miércoles pierna, viernes; jueves sin gym) -> lo gestiona el atleta, NO crear workouts de gym.
   * Carrera: Martes = calidad variada (series, cambios de ritmo, tempo; no solo Z2). Jueves = rodaje aeróbico.
-  * Ciclismo (viernes, sábado, domingo): Viernes/Sábado = sesión de calidad o gravel técnico; Domingo = tirada larga estricta en Z2 (145-160 W, <145 bpm).
+  * Ciclismo (viernes, sábado, domingo): Viernes/Sábado = sesión de calidad ; Domingo = tirada larga estricta en Z2.
   * Límite estricto: Máximo 2 días duros/calidad por semana.
 - Qué vigilar (tendencias del atleta): Tiende a convertir los días suaves en moderados, encadenar sesiones duras y pasarse de vatios/ritmo en las tiradas largas (ej. domingo 72 km a 183 W fue demasiado duro).
 - Nutrición recordatorio: ~140 g proteína/día, 5 comidas, 60 g carbohidratos/hora en salidas largas de bici.
@@ -597,10 +597,10 @@ _RUN_ZONE_HR = {
 
 _RIDE_ZONE_W = {
     1: "Z1 (110-130 W)",
-    2: "Z2 (150-165 W)",
-    3: "Z3 (175-205 W)",
-    4: "Z4 (210-232 W)",
-    5: "Z5 (245-275 W)",
+    2: "Z2 (150-174 W)",
+    3: "Z3 (175-209 W)",
+    4: "Z4 (210-244 W)",
+    5: "Z5 (245-279 W)",
 }
 
 def _extract_raw_blocks_text(item):
