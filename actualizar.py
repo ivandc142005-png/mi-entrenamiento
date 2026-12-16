@@ -422,7 +422,7 @@ TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
   * Carrera: Martes = calidad variada (series, cambios de ritmo, tempo; no solo Z2). Jueves = rodaje aeróbico.
   * Ciclismo (viernes, sábado, domingo): Viernes/Sábado = sesión de calidad o gravel técnico; Domingo = tirada larga estricta en Z2 (145-160 W, <145 bpm).
   * Límite estricto: Máximo 2 días duros/calidad por semana.
-- Qué vigilar (tendencias del atleta): Tiende a convertir los días suaves en moderados, encadenar sesiones duras y pasarse de vatios/ritmo en las tiradas largas (ej. domingo 72 km a 183 W fue demasiado duro). Vigilar gemelo (molestia previa en septiembre).
+- Qué vigilar (tendencias del atleta): Tiende a convertir los días suaves en moderados, encadenar sesiones duras y pasarse de vatios/ritmo en las tiradas largas (ej. domingo 72 km a 183 W fue demasiado duro).
 - Nutrición recordatorio: ~140 g proteína/día, 5 comidas, 60 g carbohidratos/hora en salidas largas de bici.
 """
 
@@ -1648,13 +1648,103 @@ def _coach_activity_payload(activity, streams, wellness_row, description):
     }
 
 
+def _read_previous_week_plan():
+    """Lee planSemanal de datos.js tal como lo dejó la ejecución anterior."""
+    if not DATA_FILE.exists():
+        return {}
+    source = DATA_FILE.read_text(encoding="utf-8")
+    match = re.search(r"(?m)^\s*planSemanal\s*:", source)
+    if not match:
+        return {}
+    i = match.end()
+    while i < len(source) and source[i].isspace():
+        i += 1
+    try:
+        value = json.loads(source[i:_js_value_end(source, i, "planSemanal")])
+    except ValueError as exc:
+        print(f"Aviso: no se pudo leer el planSemanal anterior: {exc}", file=sys.stderr)
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _snapshot_planned_events(activities, today):
+    """Guarda los WORKOUT antes de que la sincronización los modifique o borre."""
+    cutoff = (today - datetime.timedelta(days=2)).isoformat()
+    query = urllib.parse.urlencode({"oldest": cutoff, "newest": today.isoformat(), "category": "WORKOUT"})
+    events = {}
+    try:
+        listed = api(f"/athlete/{ATHLETE}/events?{query}")
+        for event in listed if isinstance(listed, list) else []:
+            if event.get("id") is not None:
+                events[str(event["id"])] = event
+    except Exception as exc:
+        print(f"Aviso: no se pudo leer el calendario para Coach IA: {exc}", file=sys.stderr)
+    wanted = set(events)
+    wanted.update(str(a["paired_event_id"]) for a in activities
+                  if a.get("paired_event_id") and date_of(a) >= cutoff)
+    for event_id in wanted:
+        if safe_text(events.get(event_id, {}).get("description")):
+            continue
+        try:
+            full = api(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(event_id)}")
+            if isinstance(full, dict):
+                events[event_id] = full
+        except Exception as exc:
+            print(f"Aviso: no se pudo ampliar WORKOUT {event_id}: {exc}", file=sys.stderr)
+    return events
+
+
+def _planned_for_activity(activity, events, previous_plan, current_plan):
+    """Objetivo del día: evento vinculado, calendario, plan anterior y plan actual."""
+    day = date_of(activity)
+    sport = activity_type(activity.get("type", ""))
+
+    def from_event(event):
+        return {"titulo": safe_text(event.get("name")),
+                "descripcion": safe_text(event.get("description"))}
+
+    paired_id = activity.get("paired_event_id")
+    if paired_id:
+        event = events.get(str(paired_id))
+        if event is None:
+            try:
+                event = api(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(paired_id))}")
+            except Exception as exc:
+                print(f"Aviso: no se pudo leer el evento vinculado {paired_id}: {exc}", file=sys.stderr)
+        if isinstance(event, dict):
+            return {"origen": "evento vinculado", "sesiones": [from_event(event)]}
+
+    matches = [from_event(e) for e in events.values()
+               if safe_text(e.get("start_date_local"))[:10] == day
+               and activity_type(e.get("type", "")) == sport]
+    if matches:
+        return {"origen": "calendario de intervals.icu", "sesiones": matches}
+
+    for plan in (previous_plan, current_plan):
+        for week in plan.get("semanas", []):
+            if not week.get("inicio", "") <= day <= week.get("fin", ""):
+                continue
+            matches = [
+                {k: x.get(k) for k in ("titulo", "duracion", "intensidad", "descripcion") if x.get(k)}
+                for x in week.get("dias", {}).get(day, []) if x.get("deporte") == sport
+            ]
+            if matches:
+                return {"origen": "planSemanal", "sesiones": matches}
+            # El plan ya existía ese día y no incluía este deporte.
+            if plan is previous_plan and plan.get("generado", "9999") <= day:
+                return {"origen": "planSemanal", "sesiones": [],
+                        "nota": "Descanso o actividad no prevista para este deporte."}
+
+    return {"origen": None, "sesiones": [], "nota": "No hay plan registrado para este día."}
+
+
 def _generate_post_workout_comment(context):
     if not GEMINI_API_KEY:
         raise RuntimeError("No está definida GEMINI_API_KEY.")
     system_prompt = """Eres el entrenador personal de Iván. Redacta un análisis post-entrenamiento en español, cercano, directo y técnicamente riguroso.
 Devuelve exclusivamente un comentario de 3-4 frases y 60-80 palabras; no uses títulos, listas ni emojis.
-Evalúa la intensidad real y contrástala con el objetivo del día. Detecta expresamente si un rodaje o fondo que debía ser Z2 acabó en Z3 o más alto, usando el tiempo en zonas y los datos disponibles. Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
-Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-165 W y 138-143 bpm; fondo largo 145-160 W y pulso <145 bpm. FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Vigilar el gemelo. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
+Compara lo planificado (campo plan_del_dia) con lo ejecutado. Si hay varias sesiones planificadas, usa la que corresponda a esta actividad. Si tocaban series o intervalos en Z3, Z4 o Z5, evalúa la calidad y consistencia de las repeticiones (usa intervalos_ejecutados) y no trates esa intensidad como un exceso. Avisa de exceso de intensidad únicamente si el plan del día era suave, Z2 o recuperación y la sesión se fue a Z3 o más alto. Si plan_del_dia indica descanso o que no hay plan registrado, no inventes un objetivo ni avises de exceso respecto al plan. Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
+Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-165 W y 138-143 bpm; fondo largo 145-160 W y pulso <145 bpm. FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
 No inventes datos, no afirmes que una métrica falta si sí aparece y no confundas datos no registrados con valores cero. Si la actividad es gimnasio, comenta los ejercicios, series y cargas detectados sin inventar el esfuerzo."""
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -1685,7 +1775,8 @@ No inventes datos, no afirmes que una métrica falta si sí aparece y no confund
 
 
 def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, today):
+                                   coach_streams, wellness_detail, today,
+                                   planned_events, previous_plan, current_plan):
     """Analiza solo actividades nuevas de los últimos tres días y sincroniza el comentario."""
     old_source = DATA_FILE.read_text(encoding="utf-8") if DATA_FILE.exists() else ""
     old_rows = _read_js_array_property(old_source, "act")
@@ -1710,7 +1801,7 @@ def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
             continue
         kind = safe_text(activity.get("type"))
         if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide",
-                        "IndoorRide", "Run", "TrailRun", "VirtualRun", "WeightTraining", "Workout"):
+                        "IndoorRide", "Run", "TrailRun", "VirtualRun"):
             continue
         activity_id = activity.get("id")
         if activity_id is None:
@@ -1747,6 +1838,16 @@ def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
                         merged, coach_streams.get(activity_id, {}),
                         wellness_by_date.get(day), description
                     )
+                    context["plan_del_dia"] = _planned_for_activity(
+                        merged, planned_events, previous_plan, current_plan
+                    )
+                    # Mismas claves que usa el bucle de streams para guardar las vueltas.
+                    lap_key = f"{day}|{activity_type(kind)}|{int(number(activity, 'moving_time', default=0) or 0)}"
+                    context["intervalos_ejecutados"] = [
+                        {"tramo": r[0], "segundos": r[1], "metros": r[2], "velocidad_media_ms": r[3],
+                         "potencia_media_W": r[6], "FC_media_bpm": r[9], "FC_maxima_bpm": r[11]}
+                        for r in laps.get(lap_key, [])
+                    ] or None
                     comment = _generate_post_workout_comment(context)
                     analysed += 1
                 except Exception as exc:
@@ -1776,12 +1877,15 @@ plan_semanal=generate_gemini_coach_plan(activities,wellness_detail,now,plan_sema
 analisis_diario=plan_semanal.get("analisis_diario","")
 # La sincronización ocurre después de generar ambas semanas. Si falla la API del
 # calendario, el script aborta antes de publicar datos.js para no ocultar el error.
+planned_events=_snapshot_planned_events(activities,now)
+previous_plan=_read_previous_week_plan()
 calendar_sync=sync_weekly_plan(plan_semanal,now)
 
 plan_catalog, plan_links = build_training_links(activities, act_rows, plan_semanal, oldest, now)
 
 generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, now)
+                                   coach_streams, wellness_detail, now,
+                                   planned_events, previous_plan, plan_semanal)
 
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
