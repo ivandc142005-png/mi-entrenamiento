@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Actualiza datos.js desde intervals.icu. Solo usa la biblioteca estándar."""
-import os, json, base64, urllib.request, urllib.parse, datetime, re, math, sys, time
+import os, json, base64, urllib.request, urllib.error, urllib.parse, datetime, re, math, sys, time
 from pathlib import Path
 
 ATHLETE = "i582249"  # mismo atleta que actualizar_streams.ps1
@@ -516,6 +516,29 @@ def _recent_coach_context(activities, wellness_detail, today):
         ],
     }
 
+def _gemini_urlopen(request, timeout=90, attempts=3):
+    """POST a Gemini con reintentos (espera de 4 s y 8 s) ante fallos transitorios."""
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == attempts:
+                raise
+            error = exc
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason, TimeoutError) or attempt == attempts:
+                raise
+            error = exc
+        except TimeoutError as exc:
+            # Un timeout durante la lectura no llega envuelto en URLError.
+            if attempt == attempts:
+                raise
+            error = exc
+        wait = 4 * attempt
+        print(f"Aviso: Gemini falló ({error}); reintento {attempt + 1}/{attempts} en {wait} s.", file=sys.stderr)
+        time.sleep(wait)
+
 def _gemini_request(system_prompt, context):
     if not GEMINI_API_KEY:
         raise RuntimeError("No está definida GEMINI_API_KEY.")
@@ -545,8 +568,7 @@ def _gemini_request(system_prompt, context):
         },
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=90) as response:
-        result = json.loads(response.read().decode("utf-8"))
+    result = _gemini_urlopen(request)
     candidates = result.get("candidates") or []
     if not candidates:
         raise ValueError("Gemini no devolvió candidatos.")
@@ -1335,7 +1357,8 @@ for a in activities:
 oldest42=now-datetime.timedelta(days=42)
 for activity_index, a in enumerate(activities):
     act_id = a.get("id")
-    if not act_id:
+    # Sin ID, o sin nombre ni tipo (registro vacío), no hay streams que pedir.
+    if not act_id or (a.get("name") is None and a.get("type") is None):
         continue
     f=date_of(a); typ=activity_type(a.get("type","")); seconds=int(number(a,"moving_time",default=0) or 0)
     key=f"{f}|{typ}|{seconds}"
@@ -1648,8 +1671,7 @@ No inventes datos, no afirmes que una métrica falta si sí aparece y no confund
                  "User-Agent": "training-dashboard-gemini/1.0"},
         method="POST"
     )
-    with urllib.request.urlopen(request, timeout=90) as response:
-        result = json.loads(response.read().decode("utf-8"))
+    result = _gemini_urlopen(request)
     candidates = result.get("candidates") or []
     parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
     comment = " ".join(safe_text(part.get("text")) for part in parts if isinstance(part, dict)).strip()
