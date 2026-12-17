@@ -1428,6 +1428,30 @@ function plansSection(sport){
 }
 
 
+// Genera el resumen textual de los pasos del entrenamiento.
+// Mantiene los bloques agrupados y muestra sus repeticiones.
+function planStepHtml(st){
+ const hijos=asArray(st&&st.steps);
+ const texto=textoPasoPlan(st);
+
+ const reps=Number(st&&st.reps)>1
+  ?` · ${Math.floor(Number(st.reps))} repeticiones`
+  :"";
+
+ const contenido=hijos.length
+  ?hijos.map(planStepHtml).join("")
+  :"";
+
+ return `<div class="plan-block">
+  ${texto||hijos.length===0
+   ?`<p>${esc(texto||"Objetivo no especificado")}${reps}</p>`
+   :""
+  }
+  ${contenido}
+ </div>`;
+}
+
+
 function planDetailHtml(plan){
  const steps=pasosPlan(plan);
  const descripcion=plan.description??plan.descripcion??plan.descripcion_editor??"";
