@@ -1100,9 +1100,80 @@ const pasosPlan=p=>asArray(
  p&&p.workout_doc&&p.workout_doc.steps
 );
 
+
 function planZoneColor(zona){
  const z=Math.max(1,Math.min(6,Number(zona)||1));
  return ["#a7a9b0","#3898f5","#28b879","#f0b84b","#ed784f","#a78bfa"][z-1];
+}
+
+// Busca las zonas reales guardadas en datos.js.
+// Admite zonasAtleta tanto en DATOS como en cfg.
+function planZoneRows(tipo){
+ const root=asObject(D.zonasAtleta||C.zonasAtleta||window.zonasAtleta);
+ const aliases={
+  power:["potencia","power","watts","ftp","bike"],
+  hr:["pulso","frecuencia_cardiaca","frecuenciaCardiaca","heart_rate","heartrate","hr","lthr"],
+  pace:["ritmo","pace","running","run"]
+ };
+ let raw=null;
+
+ for(const key of aliases[tipo]||[]){
+  if(root[key]!=null){raw=root[key];break}
+ }
+
+ if(!raw)return [];
+
+ const entries=Array.isArray(raw)
+  ?raw.map((v,i)=>[String(i+1),v])
+  :Object.entries(asObject(raw));
+
+ const base=tipo==="power"?(Number(C.ftp)||232)
+  :tipo==="hr"?(Number(C.lthr)||172):1;
+
+ return entries.map(([key,value],i)=>{
+  const z=asObject(value);
+  let min=Number(z.min??z.minimo??z.desde??z.from??z.low??z.start);
+  let max=Number(z.max??z.maximo??z.hasta??z.to??z.high??z.end);
+  const zone=Number(z.zona??z.zone??z.id??String(key).match(/\d+/)?.[0]??i+1);
+  const unit=String(z.units??z.unit??"").toLowerCase();
+
+  if(!Number.isFinite(min)||!Number.isFinite(max))return null;
+
+  if(tipo!=="pace"&&(unit.includes("%")||unit.includes("ftp")||unit.includes("lthr")||(min<=2&&max<=2))){
+   min*=base;
+   max*=base;
+  }
+
+  return {zone,min:Math.min(min,max),max:Math.max(min,max)};
+ }).filter(Boolean).sort((a,b)=>a.zone-b.zone);
+}
+
+// Clasifica un valor usando las zonas reales.
+// Si no están disponibles, utiliza FTP/LTHR como respaldo.
+function planZoneFor(tipo,valor){
+ if(!Number.isFinite(valor))return null;
+
+ const rows=planZoneRows(tipo);
+ if(rows.length){
+  const found=rows.find(z=>valor>=z.min&&valor<=z.max);
+  if(found)return found.zone;
+  if(valor<rows[0].min)return rows[0].zone;
+  return rows[rows.length-1].zone;
+ }
+
+ if(tipo==="power"){
+  const ftp=Number(C.ftp)||232;
+  const pct=valor/ftp;
+  return pct<.55?1:pct<.75?2:pct<.90?3:pct<1.05?4:pct<1.20?5:6;
+ }
+
+ if(tipo==="hr"){
+  const lthr=Number(C.lthr)||172;
+  const pct=valor/lthr;
+  return pct<.85?1:pct<.90?2:pct<.95?3:pct<1?4:pct<1.10?5:6;
+ }
+
+ return null;
 }
 
 function textoPasoPlan(st){
@@ -1126,38 +1197,189 @@ function textoPasoPlan(st){
  return [duracion,st&&st.text,objetivo].filter(Boolean).join(" · ");
 }
 
-// Representa los pasos tal como vienen en workout_doc.steps.
-// Los pasos anidados se mantienen anidados: no se expanden repeticiones.
-function planStepHtml(st){
- const hijos=asArray(st&&st.steps);
- const texto=textoPasoPlan(st);
- const reps=Number(st&&st.reps)>1
-  ?` · ${Number(st.reps)} repeticiones`
-  :"";
+// Interpreta objetivos escritos como vatios, %FTP, pulso, %LTHR,
+// ritmo o zona explícita.
+function planTargetZone(st,texto){
+ const power=asObject(st&&st.power);
 
- return `<div class="plan-block">
-  <p>${esc(texto||"Objetivo no especificado")}${reps}</p>
-  ${hijos.map(planStepHtml).join("")}
- </div>`;
+ if(power.units==="power_zone"&&power.value!=null){
+  return Number(power.value);
+ }
+
+ if(power.units==="w"){
+  const v=power.start!=null&&power.end!=null
+   ?(Number(power.start)+Number(power.end))/2
+   :Number(power.value);
+  return planZoneFor("power",v);
+ }
+
+ const t=String(texto||st&&st.text||"");
+
+ const explicit=t.match(/\bZ\s*([1-5])\b/i);
+ if(explicit)return Number(explicit[1]);
+
+ let m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:-|–|a)\s*(\d+(?:[.,]\d+)?)\s*W\b/i);
+ if(m)return planZoneFor("power",(Number(m[1].replace(",","."))+Number(m[2].replace(",",".")))/2);
+
+ m=t.match(/(\d+(?:[.,]\d+)?)\s*%\s*FTP\b/i);
+ if(m)return planZoneFor("power",(Number(C.ftp)||232)*Number(m[1].replace(",","."))/100);
+
+ m=t.match(/(\d+(?:[.,]\d+)?)\s*%\s*LTHR\b/i);
+ if(m)return planZoneFor("hr",(Number(C.lthr)||172)*Number(m[1].replace(",","."))/100);
+
+ m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:-|–|a)\s*(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i);
+ if(m)return planZoneFor("hr",(Number(m[1].replace(",","."))+Number(m[2].replace(",",".")))/2);
+
+ m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i);
+ if(m)return planZoneFor("hr",Number(m[1].replace(",",".")));
+
+ // Ritmo: se compara con las zonas de ritmo disponibles en zonasAtleta.
+ m=t.match(/(\d{1,2}):(\d{2})\s*(?:-|–|a)\s*(\d{1,2}):(\d{2})\s*(?:\/km)?/i);
+ if(m){
+  const a=Number(m[1])*60+Number(m[2]);
+  const b=Number(m[3])*60+Number(m[4]);
+  return planZoneFor("pace",(a+b)/2);
+ }
+
+ return null;
 }
 
-// Solo dibuja segmentos que existen en workout_doc.steps.
-// No crea segmentos ficticios cuando el evento no tiene intervalos.
-function planSegments(plan){
- return pasosPlan(plan).map(st=>{
-  const power=asObject(st&&st.power);
-  const zona=power.units==="power_zone"?Number(power.value):null;
-  const duracion=Number(st&&st.duration);
+// Convierte la descripción de intervals.icu en grupos de repeticiones.
+// Ejemplo: Intensidad 3x + 12m al 200-233W + 6m Z1.
+function parsePlanDescription(descripcion){
+ const lines=String(descripcion||"").split(/\r?\n/);
+ const groups=[];
+ let current=null;
 
+ lines.forEach(line=>{
+  const raw=line.trim();
+  if(!raw)return;
+
+  const header=raw.match(/\b(\d+)\s*x\b/i);
+  if(header){
+   current={
+    title:raw,
+    reps:Math.max(1,Number(header[1])),
+    steps:[]
+   };
+   groups.push(current);
+   return;
+  }
+
+  if(!current)return;
+
+  const clean=raw
+   .replace(/^[-•]\s*/,"")
+   .replace(/^-(?=\d)/,"");
+
+  const durationMatch=clean.match(
+   /^(\d+(?:[.,]\d+)?)\s*(s|seg|secs?|seconds?|m|min|mins?|minutes?|h|hr|hours?)\b/i
+  );
+
+  if(!durationMatch)return;
+
+  const amount=Number(durationMatch[1].replace(",","."));
+  const unit=durationMatch[2].toLowerCase();
+  const seconds=unit.startsWith("h")?amount*3600:
+   unit==="s"||unit.startsWith("sec")?amount:amount*60;
+
+  const target=clean.slice(durationMatch[0].length)
+   .replace(/^\s*(?:al|a|@)\s*/i,"").trim();
+
+  current.steps.push({
+   duration:seconds,
+   text:target,
+   display:target||clean
+  });
+ });
+
+ return groups.filter(g=>g.steps.length);
+}
+
+// Resumen textual agrupado: no despliega las repeticiones aquí.
+function planDescriptionHtml(descripcion){
+ const groups=parsePlanDescription(descripcion);
+
+ if(!groups.length){
+  return `<p class="k" style="white-space:pre-wrap">
+   ${esc(descripcion)||"Este evento no contiene pasos estructurados ni descripción."}
+  </p>`;
+ }
+
+ return groups.map(g=>{
+  const total=g.steps.reduce((s,x)=>s+x.duration,0)*g.reps;
+
+  return `<div class="plan-block">
+   <p><b>${esc(g.title)}</b> · ${fmtSleep(total)} · ${g.reps} repeticiones</p>
+   ${g.steps.map(st=>`
+    <p>${fmtSleep(st.duration)} · ${esc(st.display)}</p>
+   `).join("")}
+  </div>`;
+ }).join("");
+}
+
+// Expande recursivamente los pasos estructurados.
+// Los contenedores con steps repiten toda su secuencia en orden real.
+function expandPlanStep(st,out){
+ const children=asArray(st&&st.steps);
+ const reps=Math.max(1,Math.floor(Number(st&&st.reps)||1));
+
+ if(children.length){
+  for(let r=0;r<reps;r++){
+   children.forEach(child=>expandPlanStep(child,out));
+  }
+  return;
+ }
+
+ const duration=Number(st&&st.duration);
+ if(!(duration>0))return;
+
+ for(let r=0;r<reps;r++){
+  out.push({
+   sec:duration,
+   texto:textoPasoPlan(st),
+   zona:planTargetZone(st,st&&st.text)
+  });
+ }
+}
+
+// Solo dibuja segmentos reales: primero workout_doc.steps;
+// si no existen, interpreta la descripción original.
+function planSegments(plan){
+ const out=[];
+ const steps=pasosPlan(plan);
+
+ if(steps.length){
+  steps.forEach(st=>expandPlanStep(st,out));
+ }else{
+  parsePlanDescription(
+   plan.description??plan.descripcion??plan.descripcion_editor??""
+  ).forEach(group=>{
+   for(let r=0;r<group.reps;r++){
+    group.steps.forEach(st=>{
+     out.push({
+      sec:st.duration,
+      texto:st.display,
+      zona:planTargetZone(st,st.display)
+     });
+    });
+   }
+  });
+ }
+
+ return out.map(x=>{
+  const zona=x.zona;
   return {
-   min:duracion>0?duracion/60:1,
+   sec:x.sec,
+   min:x.sec/60,
    color:zona?planZoneColor(zona):"#8e96a8",
-   alto:zona?ALTURA_ZONA[Math.max(1,Math.min(6,zona))-1]:46,
-   texto:textoPasoPlan(st)
+   alto:zona?ALTURA_ZONA[Math.max(1,Math.min(6,zona))-1]:28,
+   texto:x.texto
   };
  });
 }
 
+ 
 const barrasPlan=seg=>asArray(seg).map(x=>
  `<i title="${esc(x.texto)}"
  style="flex:${x.min} 1 0;height:${x.alto}%;background:${x.color}"></i>`
@@ -1205,14 +1427,15 @@ function plansSection(sport){
  <div class="plan-list">${list.map(planCardHtml).join("")}</div>`;
 }
 
+
 function planDetailHtml(plan){
  const steps=pasosPlan(plan);
  const descripcion=plan.description??plan.descripcion??plan.descripcion_editor??"";
+
  const contenido=steps.length
   ?steps.map(planStepHtml).join("")
-  :`<p class="k" style="white-space:pre-wrap">
-   ${esc(descripcion)||"Este evento no contiene pasos estructurados ni descripción."}
-  </p>`;
+  :planDescriptionHtml(descripcion);
+
 
  return `<div class="row" style="align-items:center;gap:9px">
  ${obtenerIconoDeporte(plan.deporte,"lg")}
