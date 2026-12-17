@@ -458,7 +458,7 @@ const mon=f=>addD(f,-((dt(f).getDay()+6)%7));
 const mean=a=>{a=asArray(a).map(Number).filter(Number.isFinite);return a.reduce((x,y)=>x+y,0)/(a.length||1)},sd=a=>{a=asArray(a).map(Number).filter(Number.isFinite);const m=mean(a);return Math.sqrt(mean(a.map(x=>(x-m)**2)))};
 const asArray=v=>Array.isArray(v)?v:[],asObject=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{},safeValues=v=>Array.isArray(v)?v:Object.values(asObject(v)),maxOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.max.apply(null,a):fallback},minOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.min.apply(null,a):fallback};
 const HOY=iso(new Date()),esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
-const W=(()=>{const base=safeValues(D.bienestar).map(r=>Array.isArray(r)?({f:r[0],ctl:r[1],atl:r[2],rhr:r[3],hrv:r[4],sue:r[5],sc:r[6],vo2:r[7],pasos:r[8],peso:r[9]}):({...asObject(r),f:r&& (r.date??r.f),rhr:r&&(r.restingHR??r.rhr),sue:r&&(r.sleepHours??(r.sleepSecs!=null?Number(r.sleepSecs)/3600:null)),sc:r&&(r.sleepScore??r.sc),vo2:r&&(r.vo2max??r.vo2)})).filter(x=>x&&x.f);const detailed=safeValues(D.bienestarDetallado).filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>{const z=asObject(x),q=asObject(z.source||z.raw||z);const pick=(...ks)=>{for(const k of ks){const v=z[k]??q[k];if(v!==undefined&&v!==null&&v!=="")return v}return null};return {...z,f:z.date??z.f,ctl:z.ctl,atl:z.atl,rhr:z.restingHR??z.rhr,hrv:z.hrv,sue:z.sleepHours??(z.sleepSecs!=null?Number(z.sleepSecs)/3600:null),sc:z.sleepScore??z.sc,vo2:z.vo2max,pasos:z.steps??z.pasos,peso:z.weight??z.peso,sleepSecs:pick("sleepSecs","SleepSecs"),timeInBedSecs:pick("timeInBedSecs","TimeInBedSecs","timeInBed"),remSecs:pick("remSecs","REMSleep","remSleepSecs","REMSeconds"),deepSecs:pick("deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs"),lightSecs:pick("lightSecs","LightSleep","lightSleepSecs","LightSleepSecs"),awakeSecs:pick("awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs"),sleepStart:pick("sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime"),sleepEnd:pick("sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime"),sleepEfficiency:pick("sleepEfficiency","SleepEfficiency"),recoveryScore:pick("recoveryScore","readiness")}});const byDate=new Map(base.map(x=>[x.f,x]));detailed.forEach(x=>{if(x.f)byDate.set(x.f,{...asObject(byDate.get(x.f)),...x})});return Array.from(byDate.values()).sort((a,b)=>String(a.f||"").localeCompare(String(b.f||"")))})();
+const W=(()=>{const base=safeValues(D.bienestar).map(r=>Array.isArray(r)?({f:r[0],ctl:r[1],atl:r[2],rhr:r[3],hrv:r[4],sue:r[5],vo2:r[7],pasos:r[8],peso:r[9]}):({...asObject(r),f:r&& (r.date??r.f),rhr:r&&(r.restingHR??r.rhr),sue:r&&(r.sleepHours??(r.sleepSecs!=null?Number(r.sleepSecs)/3600:null)),vo2:r&&(r.vo2max??r.vo2)})).filter(x=>x&&x.f);const detailed=safeValues(D.bienestarDetallado).filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>{const z=asObject(x),q=asObject(z.source||z.raw||z);const pick=(...ks)=>{for(const k of ks){const v=z[k]??q[k];if(v!==undefined&&v!==null&&v!=="")return v}return null};return {...z,f:z.date??z.f,ctl:z.ctl,atl:z.atl,rhr:z.restingHR??z.rhr,hrv:z.hrv,sue:z.sleepHours??(z.sleepSecs!=null?Number(z.sleepSecs)/3600:null),sc:z.sleepScore??z.sc,vo2:z.vo2max,pasos:z.steps??z.pasos,peso:z.weight??z.peso,sleepSecs:pick("sleepSecs","SleepSecs"),timeInBedSecs:pick("timeInBedSecs","TimeInBedSecs","timeInBed"),remSecs:pick("remSecs","REMSleep","remSleepSecs","REMSeconds"),deepSecs:pick("deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs"),lightSecs:pick("lightSecs","LightSleep","lightSleepSecs","LightSleepSecs"),awakeSecs:pick("awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs"),sleepStart:pick("sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime"),sleepEnd:pick("sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime"),sleepEfficiency:pick("sleepEfficiency","SleepEfficiency")}});const byDate=new Map(base.map(x=>[x.f,x]));detailed.forEach(x=>{if(x.f)byDate.set(x.f,{...asObject(byDate.get(x.f)),...x})});return Array.from(byDate.values()).sort((a,b)=>String(a.f||"").localeCompare(String(b.f||"")))})();
 const A=asArray(D.act).filter(Array.isArray).map((r,i)=>({i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],v:r[12],dc:r[13],plan:r[14]||null}));
 const PLAN=asObject(D.planSemanal); if(!Array.isArray(PLAN.semanas))PLAN.semanas=[];
 const semanaPlan=f=>(PLAN.semanas||[]).find(w=>w.inicio===mon(f))||null;
@@ -523,20 +523,43 @@ function sesion(f){const k=C.semana[dt(f).getDay()],ev=(asArray(D.eventos).find(
 const nom=(s,k)=>k.startsWith("bike")&&s.ev?s.ev.split(" · ")[0]:N[k];
 const adj=(s,k,n)=>n==1&&k.startsWith("bike")&&s.ev?s.ev.split(" · ")[0]:ADJ[k][n-1];
 const duros=f=>new Set(A.filter(a=>a.f>=mon(f)&&a.f<f&&a.t!="G"&&a.tl>=90).map(a=>a.f)).size;
+// Única fuente autorizada para la puntuación de recuperación.
+function whoopRecovery(f){
+  if(!window.WhoopSim ||
+     typeof window.WhoopSim.compute!=="function") return null;
+
+  try{
+    const rows=window.WhoopSim.compute(W,A);
+    if(!Array.isArray(rows)) return null;
+
+    const row=rows.filter(x=>x&&x.date&&x.date<=f).pop();
+
+    return row&&row.recovery!=null&&
+      Number.isFinite(Number(row.recovery))
+      ?Number(row.recovery)
+      :null;
+
+  }catch(e){
+    console.error("Error en WhoopSim:",e);
+    return null;
+  }
+}
 function estado(f){
   const R=asArray(W).filter(r=>r&&r.f&&r.f<=f),P=R.filter(r=>Number.isFinite(Number(r.ctl))&&Number.isFinite(Number(r.atl)));
-  if(!R.length)return{fm:0,ctl:0,atl:0,zF:0,h3:0,hm:0,zH:0,rhr:0,rb:0,zR:0,regla:false,sue:0,sm:0,zS:0,score:50,crit:0};
+  if(!R.length)return{fm:0,ctl:0,atl:0,zF:0,h3:0,hm:0,zH:0,rhr:0,rb:0,zR:0,regla:false,sue:0,sm:0,zS:0,score:whoopRecovery(f),crit:0};
   const z=(v,b,inv)=>(inv?-1:1)*(Number(v||0)-mean(b))/(sd(b)||1);
   const fo=P.map(r=>Number(r.ctl)-Number(r.atl)),fm=fo.length?fo[fo.length-1]:0,zF=fo.length>1?z(fm,fo.slice(-29,-1)):0,pl=P[P.length-1]||R[R.length-1]||{};
   const H=R.filter(r=>r.hrv!=null&&Number.isFinite(Number(r.hrv))),h3=H.length?mean(H.slice(-3).map(r=>Number(r.hrv))):0,hb=H.slice(-33,-3).map(r=>Number(r.hrv)),zH=H.length>1?z(h3,hb):0;
   const K=R.filter(r=>r.rhr!=null&&Number.isFinite(Number(r.rhr))),rhr=K.length?Number(K[K.length-1].rhr):0,rb=K.slice(-29,-1).map(r=>Number(r.rhr)),zR=K.length>1?z(rhr,rb,1):0,kr=K.slice(-2),regla=kr.length===2&&kr[0].f&&kr[1].f&&addD(kr[0].f,1)===kr[1].f&&kr.every(r=>Number(r.rhr)>52);
   const S=R.filter(r=>r.sue!=null&&Number.isFinite(Number(r.sue))),s=S.length?S[S.length-1]:{sue:0},sb=S.slice(-29,-1).map(r=>Number(r.sue)),zS=S.length>1?z(s.sue,sb):0;
-  const q=v=>Math.max(0,Math.min(100,50+22*v)),score=Math.round(.45*q(zF)+.25*q(zH)+.2*q(zS)+.1*q(zR));
+  const score=whoopRecovery(f);
   const crit=[zF<-1.8,zH<-1.5,regla,Number(s.sue)<6].filter(Boolean).length;
   return{fm,ctl:Number(pl.ctl)||0,atl:Number(pl.atl)||0,zF,h3,hm:mean(hb),zH,rhr,rb:mean(rb),zR,regla,sue:Number(s.sue)||0,sm:mean(sb),zS,score,crit}
 }
 function decide(f){const e=estado(f),s=sesion(f);let n=1;
- if(e.score<34)n=3;else if(e.score<50||e.regla)n=2;
+ if(e.score==null)n=2;
+ else if(e.score<34)n=3;
+ else if(e.score<50)n=2;
  return{e,s,n,d:duros(f)}}
 const sg=v=>(v>=0?"+":"")+n1(v,1)+" σ";
 function coach(f,r){const dd=f==HOY?"Hoy":f==addD(HOY,1)?"Mañana":"Ese día",{e,s,n,d}=r,zt=(z,a,b,c,x)=>z>1?a:z>-.5?b:z>-1.5?c:x;
@@ -547,23 +570,38 @@ function coach(f,r){const dd=f==HOY?"Hoy":f==addD(HOY,1)?"Mañana":"Ese día",{e
  const v=n==1?`Todo apunta a luz verde: ${pl}. ${s.dura?"Si las piernas responden, aprieta.":"Puedes mantener o subir un punto la exigencia."}`:n==2?`${dd} conviene ajustar: ${pl}. Mantienes el estímulo sin sumar más fatiga.${extra}`:`${dd} toca descansar: ${pl}. Recuperar ahora te dejará más fuerte para la siguiente sesión buena.${extra}`;
  return`<div class="coach"><p>${p1}</p><p>${p2}</p></div><div class="verd">${v}</div>`}
 function hero(){
- const s0=sesion(HOY),h=A.filter(a=>a.f==HOY),need=Array.from(new Set(asArray(s0.k).map(x=>TY[x]))),ok=need.every(t=>h.some(a=>a.t==t)),f=ok?addD(HOY,1):HOY,r=decide(f),{e,s,n}=r,col=COL[n-1];
+ const s0=sesion(HOY),h=A.filter(a=>a.f==HOY),need=Array.from(new Set(asArray(s0.k).map(x=>TY[x]))),ok=need.every(t=>h.some(a=>a.t==t)),f=ok?addD(HOY,1):HOY,r=decide(f),{e,s,n}=r,col=e.score==null?"var(--s)":COL[n-1];
  const done=ok?`<div style="margin-bottom:16px"><span class="pill" style="background:var(--g)">Hoy completado ✓</span>${h.map(a=>`<button class="act" data-a="${a.i}" style="margin-top:8px;padding:10px 12px;background:var(--c2)">${iconoActividad(a)} · ${a.km?n1(a.km,1)+" km · ":""}${fD(a.s)}${a.np?" · NP "+a.np+" W":""}<span>${ins(a)} carga ${a.tl}</span></button>`).join("")}</div>`:"";
  return`<div class="card hero" style="--vc:${col};background:linear-gradient(135deg,color-mix(in srgb,${col} 20%,var(--c)),var(--c) 62%);border-color:color-mix(in srgb,${col} 38%,transparent)">${done}
- <div class="row"><svg class="hring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="none" stroke="var(--l)" stroke-width="8"/><circle cx="50" cy="50" r="44" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${e.score/100*276.5} 276.5" transform="rotate(-90 50 50)"/><text x="50" y="55" text-anchor="middle" class="rn">${e.score}</text><text x="50" y="68" text-anchor="middle" class="rl">RECUPERACIÓN</text></svg>
+ <div class="row"><svg class="hring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="none" stroke="var(--l)" stroke-width="8"/><circle cx="50" cy="50" r="44" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(Number(e.score)||0)/100*276.5} 276.5" transform="rotate(-90 50 50)"/><text x="50" y="55" text-anchor="middle" class="rn">${e.score==null?"—":Math.round(e.score)}</text><text x="50" y="68" text-anchor="middle" class="rl">RECUPERACIÓN</text></svg>
  <div style="flex:1;min-width:250px"><span class="pill" style="background:${col}">${ETQ[n-1]}</span><h3>${ok?"Mañana":"Hoy"}: ${VT[n-1]}</h3><div class="plan">${fL(f)} · plan: ${s.k.map(k=>nom(s,k)).join(" + ")}</div>
  <div class="chips"><span class="chip">Form <b>${n1(e.fm)}</b> (${sg(e.zF)})</span><span class="chip">VFC <b>${n1(e.h3)} ms</b> (${sg(e.zH)})</span><span class="chip">Pulso <b>${e.rhr}</b></span><span class="chip">Sueño <b>${n1(e.sue,1)} h</b></span></div></div></div>
  ${coach(f,r)}${ok?`<p class="k" style="margin:12px 0 0">Previsión provisional: se afina mañana cuando lleguen tu VFC, pulso y sueño.</p>`:""}</div>`}
 let SO=0,DS=HOY;const MINF=(W[0]&&W[0].f)||HOY,MAXF=addD(mon(HOY),13),MINO=-Math.round((dt(mon(HOY))-dt(mon(MINF)))/6048e5),cl=f=>f<MINF?MINF:f>MAXF?MAXF:f;
-const decideSafe=f=>{try{if(W.filter(x=>x.f<=f&&x.hrv!=null).length<3||W.filter(x=>x.f<=f&&x.rhr!=null).length<2||W.filter(x=>x.f<=f&&x.sue!=null).length<2)return null;const r=decide(f);return isFinite(r.e.score)?r:null}catch(e){return null}};
+const decideSafe=f=>{
+  try{
+    if(!Array.isArray(W) ||
+       W.filter(x=>x&&x.f<=f&&x.hrv!=null).length<3 ||
+       W.filter(x=>x&&x.f<=f&&x.rhr!=null).length<2 ||
+       W.filter(x=>x&&x.f<=f&&x.sue!=null).length<2) return null;
+
+    const r=decide(f);
+
+    return r.e.score!=null&&Number.isFinite(r.e.score)?r:null;
+
+  }catch(e){
+    console.error(e);
+    return null;
+  }
+};
 const Mt=(l,v,u="")=>v==null?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
 function heroDia(f){if(f==HOY)return hero();
  const planned=planDia(f),pw=semanaPlan(f);
  if(f>HOY&&planned.length&&pw)return`<div class="card hero"><span class="week-kind" style="color:${colorPlan(f)}">${esc(pw.etiqueta)}${pw.provisional?" · provisional":""}</span><h3 style="font-size:25px;margin-top:12px">${fL(f)}</h3>${sesionPlanHtml(planned)}<div class="reason">${esc(pw.motivo)}</div></div>`;
  const r=decideSafe(f),s=sesion(f),pl=s.k.map(k=>nom(s,k)).join(" + "),fut=f>HOY;
  if(!r)return`<div class="card hero"><h2>${fut?"Previsión":"Qué tocaba"}</h2><div class="plan">${fL(f)} · plan: ${pl}</div><p class="k" style="margin:10px 0 0">No hay VFC, pulso en reposo ni sueño registrados antes de esta fecha, así que no se puede calcular la recomendación.</p></div>`;
- const{e,n}=r,col=COL[n-1];
- return`<div class="card hero" style="--vc:${col};background:linear-gradient(135deg,color-mix(in srgb,${col} 20%,var(--c)),var(--c) 62%);border-color:color-mix(in srgb,${col} 38%,transparent)"><div class="row"><svg class="hring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="none" stroke="var(--l)" stroke-width="8"/><circle cx="50" cy="50" r="44" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${e.score/100*276.5} 276.5" transform="rotate(-90 50 50)"/><text x="50" y="55" text-anchor="middle" class="rn">${e.score}</text><text x="50" y="68" text-anchor="middle" class="rl">RECUPERACIÓN</text></svg>
+ const{e,n}=r,col=e.score==null?"var(--s)":COL[n-1];
+ return`<div class="card hero" style="--vc:${col};background:linear-gradient(135deg,color-mix(in srgb,${col} 20%,var(--c)),var(--c) 62%);border-color:color-mix(in srgb,${col} 38%,transparent)"><div class="row"><svg class="hring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="none" stroke="var(--l)" stroke-width="8"/><circle cx="50" cy="50" r="44" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(Number(e.score)||0)/100*276.5} 276.5" transform="rotate(-90 50 50)"/><text x="50" y="55" text-anchor="middle" class="rn">${e.score==null?"—":Math.round(e.score)}</text><text x="50" y="68" text-anchor="middle" class="rl">RECUPERACIÓN</text></svg>
  <div style="flex:1;min-width:250px"><span class="pill" style="background:${col}">${ETQ[n-1]}</span><h3>${fut?"Previsión":"Recomendación de ese día"}: ${VT[n-1]}</h3><div class="plan">${fL(f)} · plan: ${pl}</div>
  <div class="chips"><span class="chip">Form <b>${n1(e.fm)}</b> (${sg(e.zF)})</span><span class="chip">VFC <b>${n1(e.h3)} ms</b> (${sg(e.zH)})</span><span class="chip">Pulso <b>${e.rhr}</b></span><span class="chip">Sueño <b>${n1(e.sue,1)} h</b></span></div></div></div>${coach(f,r)}</div>`}
 function diaInner(f){const hh=A.filter(a=>a.f==f);
@@ -646,11 +684,45 @@ function anillos(){const m0=mon(HOY),pl={G:0,C:0,B:0};Object.values(C.semana).fo
 // ---- pestañas ----
 function clampUI(v,a=0,b=100){return Math.max(a,Math.min(b,Number(v)||0))}
 function fmtSleep(seconds){if(seconds==null||!isFinite(seconds))return "—";const mins=Math.round(seconds/60),h=Math.floor(mins/60),m=mins%60;return h?`${h}h ${String(m).padStart(2,"0")}m`:`${m}m`}
-const REC_UMBRAL_VERDE=50,REC_UMBRAL_ROJO=34;
-function rhrAltoDosDias(f){try{const e=estado(f||HOY);return !!(e&&e.regla)}catch(err){return false}}
-function recoveryTone(score,f){if(score==null||score===""||!Number.isFinite(Number(score)))return null;const n=Math.round(Number(score));if(n<REC_UMBRAL_ROJO)return "rojo";if(n<REC_UMBRAL_VERDE||rhrAltoDosDias(f))return "ambar";return "verde"}
-function recoveryColor(score,f,ambar){const tn=recoveryTone(score,f);return tn==="verde"?"#30D158":tn==="ambar"?(ambar||"#FF9F0A"):tn==="rojo"?"#FF453A":"#8e96a8"}
-function estadoAnillo(v,action,f){if(v==null)return "Sin datos suficientes";const n=Math.round(v);if(action==="recovery"){const tn=recoveryTone(n,f);return tn==="verde"?"Óptima · entrena normal":tn==="ambar"?(n>=REC_UMBRAL_VERDE?"Moderada · pulso en reposo alto":"Moderada · adapta la carga"):"Baja · prioriza descansar"}return n>=85?"Óptimo":n>=70?"Adecuado":"Bajo"}
+const REC_UMBRAL_VERDE=50;
+const REC_UMBRAL_ROJO=34;
+
+function recoveryTone(score){
+  if(score==null||score===""||
+     !Number.isFinite(Number(score))) return null;
+
+  const n=Number(score);
+
+  if(n>=REC_UMBRAL_VERDE) return "verde";
+  if(n>=REC_UMBRAL_ROJO) return "ambar";
+
+  return "rojo";
+}
+
+function recoveryColor(score){
+  const tone=recoveryTone(score);
+
+  return tone==="verde"?"#30D158":
+         tone==="ambar"?"#FF9F0A":
+         tone==="rojo"?"#FF453A":
+         "#8e96a8";
+}
+
+function estadoAnillo(v,action){
+  if(v==null) return "Sin datos suficientes";
+
+  const n=Math.round(v);
+
+  if(action==="recovery"){
+    const tone=recoveryTone(n);
+
+    return tone==="verde"?"Óptima · entrena normal":
+           tone==="ambar"?"Moderada · adapta la carga":
+           "Baja · prioriza descansar";
+  }
+
+  return n>=85?"Óptimo":n>=70?"Adecuado":"Bajo";
+}
 function ringCard(label,value,color,sub,clickable=false,action="sleep"){const v=value==null||!Number.isFinite(Number(value))?null:clampUI(value),L=2*Math.PI*39,p=v==null?0:v/100,cls=clickable?'recovery-ring-card sleep-click':'recovery-ring-card',handler=action==="recovery"?"abrirModalRecuperacion()":"abrirModalSueno()",attrs=clickable?`role="button" tabindex="0" data-${action}-open="1" onclick="${handler}" aria-label="Abrir detalle de ${label}"`:"";return `<div class="${cls}" ${attrs}><svg class="recovery-ring" viewBox="0 0 100 100" role="img" aria-label="${label} ${v==null?"sin datos":Math.round(v)+" por ciento"}"><circle class="track" cx="50" cy="50" r="39"/><circle class="progress" cx="50" cy="50" r="39" stroke="${color}" stroke-dasharray="${p*L} ${L}"/><text class="value" x="50" y="56" text-anchor="middle">${v==null?"—":Math.round(v)+"%"}</text></svg><div class="recovery-ring-copy"><b>${label}</b><span>${sub||estadoAnillo(v,action)}</span></div></div>`}
 function sparkline(values,color){const a=asArray(values).filter(v=>v!=null&&isFinite(Number(v))).map(Number);if(a.length<2)return '<div class="bio-foot">Aún no hay suficientes registros</div>';const lo=minOf(a),hi=maxOf(a),range=hi-lo||1,pts=a.map((v,i)=>`${(i/(a.length-1))*180},${36-((v-lo)/range)*29}`).join(" ");return `<svg viewBox="0 0 180 42" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="180" cy="${36-((a[a.length-1]-lo)/range)*29}" r="3" fill="${color}"/></svg>`}
 function biomarkerCard(label,key,unit,color,lowerIsBetter=false,digits=1){const rows=asArray(W).filter(x=>x&&x.f&&x.f<=HOY&&x[key]!=null&&isFinite(Number(x[key]))).slice(-30),last=rows[rows.length-1],values=rows.slice(-14).map(x=>Number(x[key]));if(!last)return `<div class="bio-card"><div class="bio-name">${label}</div><div class="bio-value">—</div><div class="bio-foot">Sin datos</div></div>`;const baseline=rows.slice(0,-1).slice(-29).map(x=>Number(x[key]));const avg=baseline.length?mean(baseline):null,dev=avg==null?null:Number(last[key])-avg;const spread=baseline.length>1?sd(baseline):null;let arrow="•",state="neutral",desc="Sin rango personal";if(avg!=null){const threshold=Math.max((spread||0)*.75,Math.abs(avg)*.025,0.15);if(Math.abs(dev)<=threshold){arrow="→";desc="En tu rango habitual"}else{const above=dev>0;arrow=above?"↑":"↓";const favorable=lowerIsBetter?!above:above;state=favorable?"good":"bad";desc=favorable?"Mejor que tu media":"Fuera de tu rango"}}const val=Number(last[key]);return `<div class="bio-card"><div class="bio-top"><span class="bio-name">${label}</span><span class="bio-trend ${state}">${arrow}</span></div><div class="bio-value">${val.toFixed(digits)} <small>${unit}</small></div><div class="bio-spark">${sparkline(values,color)}</div><div class="bio-foot">${desc}${avg!=null?` · media ${avg.toFixed(digits)}`:""}</div></div>`}
@@ -658,20 +730,41 @@ function fmtClock(v){if(v==null||v==="")return "—";const s=String(v);const m=s
 function sleepInsight(score,secs){if(score==null)return ["Sueño registrado 🌙","No hay una puntuación de calidad disponible para esta fecha. La duración registrada es "+(secs!=null?fmtSleep(secs):"—")+"."];if(score>=90)return ["Una noche excelente de sueño 🌙",`Tu puntuación del sueño es muy buena (${Math.round(score)}%). La duración y la regularidad ayudan a consolidar la recuperación.`];if(score>=80)return ["Una noche sólida de sueño 🌙",`Tu puntuación del sueño es buena (${Math.round(score)}%). Mantener horarios regulares puede ayudarte a repetir este resultado.`];if(score>=65)return ["Sueño aceptable, con margen de mejora",`Tu puntuación es ${Math.round(score)}%. Prioriza una ventana suficiente de descanso y horarios constantes.`];return ["Conviene priorizar el descanso",`La puntuación de sueño es ${Math.round(score)}%. Intenta facilitar una noche más larga y regular.`]}
 function trendSvg(values,low,high,color="#a8b7f4"){const a=asArray(values).map(v=>v==null?null:Number(v));const valid=a.filter(Number.isFinite);if(valid.length<2)return `<div class="bio-foot">Historial insuficiente</div>`;const lo=Math.min(...valid,low??Infinity),hi=Math.max(...valid,high??-Infinity),pad=Math.max((hi-lo)*.12,1),mn=lo-pad,mx=hi+pad,yy=v=>46-((v-mn)/(mx-mn||1))*40,pts=a.map((v,i)=>v==null?null:`${(i/(a.length-1))*180},${yy(v)}`).filter(Boolean).join(" "),band=low!=null&&high!=null?`<rect class="normal-band" x="0" y="${Math.min(yy(low),yy(high))}" width="180" height="${Math.abs(yy(low)-yy(high))}"/>`:"",last=valid[valid.length-1],lastX=180;return `<svg class="sleep-trend-chart" viewBox="0 0 180 50" preserveAspectRatio="none">${band}<polyline class="trend-line" points="${pts}"/><circle class="trend-dot" cx="${lastX}" cy="${yy(last)}" r="3.5"/></svg>`}
 function trendCard(title,values,current,unit,low,high,formatter,stateOverride){const vals=asArray(values).map(v=>v==null?null:Number(v)),v=current==null?null:Number(current),fmt=formatter||((x)=>`${Math.round(x*10)/10}${unit||""}`),state=stateOverride||(v==null?"Sin datos":low!=null&&high!=null&&v>=low&&v<=high?"Rango normal":low!=null&&v<low?"Por debajo de lo habitual":high!=null&&v>high?"Por encima de lo habitual":"Sin rango personal"),cls=state.includes("Antes")||state.includes("Por debajo")?"warn":state.includes("Exceso")||state.includes("Por encima")?"warn":v==null?"neutral":"";return `<div class="sleep-trend-card"><div><div class="sleep-trend-name">${title}</div><div class="sleep-trend-value">${v==null?"—":fmt(v)}</div><div class="sleep-trend-state ${cls}">● ${state}</div></div>${trendSvg(vals,low,high)}</div>`}
-function sleepDetailHtml(last,history){last=asObject(last);history=asArray(history).filter(x=>x&&typeof x==="object").slice(-28);const simRows=window.WhoopSim?WhoopSim.compute(W,A):[],sim=simRows.find(x=>x.date===last.f)||simRows[simRows.length-1]||{};const secs=last.sleepSecs??(last.sue!=null?Number(last.sue)*3600:null),score=sim.sleep??null,bed=last.timeInBedSecs??last.TimeInBedSecs??last.timeInBed??null,rem=last.remSecs??last.REMSleep??null,deep=last.deepSecs??last.DeepSleep??null,start=last.sleepStart??last.sleep_start??null,end=last.sleepEnd??last.sleep_end??null,eff=last.sleepEfficiency??(bed&&secs?secs/bed:null),[insightTitle,insightText]=sleepInsight(score,secs),target=28800;
- const bal=history.map((x,i)=>{if(x.sleepBalanceSecs!=null)return Number(x.sleepBalanceSecs);const prev=history.slice(Math.max(0,i-13),i+1).reduce((s,z)=>s+(Number(z.sleepSecs??(z.sue||0)*3600)||0)-target,0);return prev});
+function sleepDetailHtml(last,history){last=asObject(last);history=asArray(history).filter(x=>x&&typeof x==="object").slice(-28);const simRows=(()=>{
+  if(!window.WhoopSim||
+     typeof window.WhoopSim.compute!=="function") return [];
+
+  try{
+    const rows=window.WhoopSim.compute(W,A);
+    return Array.isArray(rows)?rows:[];
+  }catch(e){
+    console.error(e);
+    return [];
+  }
+})();,sim=simRows.find(x=>x.date===last.f)||simRows[simRows.length-1]||{};const secs=last.sleepSecs??(last.sue!=null?Number(last.sue)*3600:null),score=sim.sleep??null,bed=last.timeInBedSecs??last.TimeInBedSecs??last.timeInBed??null,rem=last.remSecs??last.REMSleep??null,deep=last.deepSecs??last.DeepSleep??null,start=last.sleepStart??last.sleep_start??null,end=last.sleepEnd??last.sleep_end??null,eff=last.sleepEfficiency??(bed&&secs?secs/bed:null),[insightTitle,insightText]=sleepInsight(score,secs),target=28800;
  const series=(key,alt)=>history.map(x=>{const v=x[key]??(alt?x[alt]:null);return v==null?null:Number(v)}),fmtMin=x=>fmtSleep(x),fmtTime=x=>{if(x==null)return null;const n=Number(x);return Number.isFinite(n)?n: null};
  const bedtimeVals=history.map(x=>{const t=fmtClock(x.sleepStart??x.sleep_start);if(t==="—")return null;const [h,m]=t.split(":").map(Number);return h*60+m});
  const wakeVals=history.map(x=>{const t=fmtClock(x.sleepEnd??x.sleep_end);if(t==="—")return null;const [h,m]=t.split(":").map(Number);return h*60+m});
  const curBed=bedtimeVals[bedtimeVals.length-1],curWake=wakeVals[wakeVals.length-1],last14=history.slice(-14),durationVals=series("sleepSecs","sleepHours").map((v)=>v==null?null:(v<100? v*3600:v)),remVals=series("remSecs","REMSleep"),deepVals=series("deepSecs","DeepSleep"),scoreVals=simRows.filter(x=>x&&x.date<=last.f).slice(-history.length).map(x=>x.sleep),bedVals=series("timeInBedSecs","TimeInBedSecs"),latVals=series("sleepLatencySecs","sleepLatency");
  const scoreState=score==null?"Sin datos":score>=70?"Rango normal":"Por debajo de lo habitual",durationState=secs==null?"Sin datos":secs>=7*3600&&secs<=9*3600?"Rango normal":secs<7*3600?"Por debajo de lo habitual":"Exceso",bedtimeState=curBed==null?"Sin datos":curBed>=21*60+30&&curBed<=23*60+30?"Rango normal":"Antes de lo normal",wakeState=curWake==null?"Sin datos":curWake>=6*60&&curWake<=9*60?"Rango normal":"Fuera de lo habitual";
  const pair=(label,value)=>`<div class="sleep-summary-box"><div class="label">${label}</div><div class="value">${value}</div></div>`;
- return `<div class="sleep-detail-head" data-tone="sleep"><h1>Sueño</h1><div class="sleep-detail-date">${fL(last.f||HOY)}</div><svg class="sleep-quality-ring" viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="48"/><circle class="progress" cx="60" cy="60" r="48" stroke-dasharray="${2*Math.PI*48*(clampUI(score||0)/100)} ${2*Math.PI*48}"/><text class="value" x="60" y="58" text-anchor="middle">${score==null?"—":Math.round(score)+"%"}</text><text class="caption" x="60" y="72" text-anchor="middle">Calidad</text></svg></div><div class="sleep-summary-pair">${pair("Tiempo en la cama",fmtSleep(bed))}${pair("Duración del sueño",fmtSleep(secs))}</div><div class="sleep-insight"><b>${insightTitle}</b><p>${insightText}</p></div><div class="sleep-trends-title">Tendencias · últimos 14 días</div>${trendCard("Puntuación del Sueño",scoreVals,score,"%",70,100,x=>`${Math.round(x)} %`,scoreState)}${trendCard("Duración del sueño",durationVals,secs,"",7*3600,9*3600,fmtMin,durationState)}${trendCard("Sueño MOR / REM",remVals,rem,"",1.5*3600,2.5*3600,fmtMin)}${trendCard("Sueño profundo",deepVals,deep,"",45*60,110*60,fmtMin)}${trendCard("Balance de sueño",bal,bal[bal.length-1],"",-2*3600,2*3600,x=>`${x>=0?"+":"−"}${fmtSleep(Math.abs(x))}`,bal[bal.length-1]>2*3600?"Exceso":bal[bal.length-1]<-2*3600?"Déficit":"Rango normal")}${trendCard("Hora de dormir",bedtimeVals,curBed,"",21*60+30,23*60+30,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,bedtimeState)}${trendCard("Hora de despertar",wakeVals,curWake,"",6*60,9*60,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,wakeState)}${trendCard("Tiempo en dormirse",latVals,latVals[latVals.length-1],"",0,20*60,fmtMin)}<div class="sleep-engine-breakdown"><h2>Desglose del motor</h2><div class="engine-metrics"><div><span>Necesidad total</span><b>${sim.need?Math.round(sim.need.total)+' min':'—'}</b></div><div><span>Base</span><b>${sim.need?Math.round(sim.need.base)+' min':'—'}</b></div><div><span>Extra por entreno</span><b>${sim.need?'+'+Math.round(sim.need.training)+' min':'—'}</b></div><div><span>Deuda acumulada</span><b>${sim.need?'+'+Math.round(sim.need.debt)+' min':'—'}</b></div></div>${[['Horas frente a necesidad (H)',sim.components?.H],['Eficiencia (E)',sim.components?.E],['Consistencia (C)',sim.components?.C]].map(([label,v])=>`<div class="engine-bar-row"><span>${label}</span><b>${v==null?'—':Math.round(v*100)+'%'}</b><i><em style="width:${v==null?0:clampUI(v*100)}%"></em></i></div>`).join('')}</div><div class="bio-foot">Bandas orientativas de referencia; no son rangos clínicos. Los datos no proporcionados por intervals.icu se muestran como —.</div>`}
+ return `<div class="sleep-detail-head" data-tone="sleep"><h1>Sueño</h1><div class="sleep-detail-date">${fL(last.f||HOY)}</div><svg class="sleep-quality-ring" viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="48"/><circle class="progress" cx="60" cy="60" r="48" stroke-dasharray="${2*Math.PI*48*(clampUI(score||0)/100)} ${2*Math.PI*48}"/><text class="value" x="60" y="58" text-anchor="middle">${score==null?"—":Math.round(score)+"%"}</text><text class="caption" x="60" y="72" text-anchor="middle">Calidad</text></svg></div><div class="sleep-summary-pair">${pair("Tiempo en la cama",fmtSleep(bed))}${pair("Duración del sueño",fmtSleep(secs))}</div><div class="sleep-insight"><b>${insightTitle}</b><p>${insightText}</p></div><div class="sleep-trends-title">Tendencias · últimos 14 días</div>${trendCard("Puntuación del Sueño",scoreVals,score,"%",70,100,x=>`${Math.round(x)} %`,scoreState)}${trendCard("Duración del sueño",durationVals,secs,"",7*3600,9*3600,fmtMin,durationState)}${trendCard("Sueño MOR / REM",remVals,rem,"",1.5*3600,2.5*3600,fmtMin)}${trendCard("Sueño profundo",deepVals,deep,"",45*60,110*60,fmtMin)}${trendCard("Hora de dormir",bedtimeVals,curBed,"",21*60+30,23*60+30,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,bedtimeState)}${trendCard("Hora de despertar",wakeVals,curWake,"",6*60,9*60,x=>`${String(Math.floor(x/60)).padStart(2,"0")}:${String(Math.round(x%60)).padStart(2,"0")}`,wakeState)}${trendCard("Tiempo en dormirse",latVals,latVals[latVals.length-1],"",0,20*60,fmtMin)}<div class="sleep-engine-breakdown"><h2>Desglose del motor</h2><div class="engine-metrics"><div><span>Necesidad total</span><b>${sim.need?Math.round(sim.need.total)+' min':'—'}</b></div><div><span>Base</span><b>${sim.need?Math.round(sim.need.base)+' min':'—'}</b></div><div><span>Extra por entreno</span><b>${sim.need?'+'+Math.round(sim.need.training)+' min':'—'}</b></div><div><span>Deuda acumulada</span><b>${sim.need?'+'+Math.round(sim.need.debt)+' min':'—'}</b></div></div>${[['Horas frente a necesidad (H)',sim.components?.H],['Eficiencia (E)',sim.components?.E],['Consistencia (C)',sim.components?.C]].map(([label,v])=>`<div class="engine-bar-row"><span>${label}</span><b>${v==null?'—':Math.round(v*100)+'%'}</b><i><em style="width:${v==null?0:clampUI(v*100)}%"></em></i></div>`).join('')}</div><div class="bio-foot">Bandas orientativas de referencia; no son rangos clínicos. Los datos no proporcionados por intervals.icu se muestran como —.</div>`}
 function openRecoveryDetail(){
  const allHistory=asArray(W).filter(x=>x&&x.f&&x.f<=DS&&typeof x==="object");
  const history=allHistory.slice(-30),last=history.length?history[history.length-1]:null;
  if(!last)return;
- const simRows=window.WhoopSim&&typeof WhoopSim.compute==="function"?asArray(WhoopSim.compute(W,A)):[];
+ const simRows=(()=>{
+  if(!window.WhoopSim||
+     typeof window.WhoopSim.compute!=="function") return [];
+
+  try{
+    const rows=window.WhoopSim.compute(W,A);
+    return Array.isArray(rows)?rows:[];
+  }catch(e){
+    console.error(e);
+    return [];
+  }
+ })();
  const sim=simRows.find(x=>x&&x.date===last.f);
  if(!sim)return;
  const dc=document.getElementById("dc"),dr=document.getElementById("dr");
@@ -686,24 +779,34 @@ function openRecoveryDetail(){
   for(let i=1;i<a.length;i++){const d=a[i]-m;variance=(1-alpha)*(variance+alpha*d*d);m=(1-alpha)*m+alpha*a[i];}
   return {mean:m,sd:Math.sqrt(Math.max(0,variance))};
  };
- const fmt=(v,d=1)=>validNumber(v)?Number(v).toFixed(d):"—";
- const hrvNow=valueOf(last,["hrv"]),rhrNow=valueOf(last,["rhr","restingHR"]);
- const hrvBase=ewmaStats(history.slice(0,-1).map(x=>valueOf(x,["hrv"])));
- const rhrBase=ewmaStats(history.slice(0,-1).map(x=>valueOf(x,["rhr","restingHR"])));
- const compare=(v,b,s)=>v==null||b==null?null:(s>0?(v-b)/s:0);
- const hz=compare(hrvNow,hrvBase.mean,hrvBase.sd),rz=compare(rhrNow,rhrBase.mean,rhrBase.sd);
- const favorable=(hz==null?0:hz)+(rz==null?0:-rz),nSignals=(hz==null?0:1)+(rz==null?0:1);
- let insightTitle="Cerca de lo habitual en ti",insightText="Tus métricas están próximas a tu referencia personal.";
- if(nSignals&&favorable/nSignals>=0.75){insightTitle="Recuperación óptima";insightText="Tu VFC está favorable y/o tu pulso en reposo se encuentra por debajo de tu referencia. Puedes seguir el plan previsto si también te encuentras bien.";}
- else if(nSignals&&favorable/nSignals<=-0.75){insightTitle="Por debajo de tu base";insightText="La VFC está más baja y/o el pulso en reposo más alto que tu referencia. Valora reducir la intensidad y priorizar el descanso.";}
- else if(!nSignals){insightTitle="Construyendo tu referencia";insightText="Aún no hay suficientes registros para comparar tus métricas con una línea base personal fiable.";}
- else {insightText=`${hrvNow==null?"No hay VFC registrada":`Tu VFC es ${fmt(hrvNow)} ms${hrvBase.mean==null?"":` frente a ${fmt(hrvBase.mean)} ms de referencia`}`} y ${rhrNow==null?"no hay pulso en reposo registrado":`tu pulso es ${fmt(rhrNow)} ppm${rhrBase.mean==null?"":` frente a ${fmt(rhrBase.mean)} ppm de referencia`}`}. Mantén el entrenamiento según tus sensaciones.`;}
- const score=validNumber(sim.recovery)?Number(sim.recovery):null;
- const ringColor=recoveryColor(score,last.f,"#FF9F0A");
- const recTone=recoveryTone(score,last.f);
- if(recTone==="verde")insightText+=" Estado: óptimo para entrenar con normalidad.";
- else if(recTone==="ambar")insightText+=(Math.round(score)>=REC_UMBRAL_VERDE?" Estado: moderado, porque el pulso en reposo supera 52 ppm dos días seguidos.":" Estado: moderado; conviene adaptar la carga.");
- else if(recTone==="rojo")insightText+=" Estado: bajo; prioriza el descanso.";
+ const fmt=(v,d=1)=>
+  validNumber(v)?Number(v).toFixed(d):"—";
+
+ const hrvNow=valueOf(last,["hrv"]);
+ const rhrNow=valueOf(last,["rhr","restingHR"]);
+ 
+ // La puntuación procede exclusivamente de WhoopSim.
+ const score=validNumber(sim.recovery)
+   ?Number(sim.recovery)
+   :null;
+ 
+ const recTone=recoveryTone(score);
+ 
+ let insightTitle="Sin datos suficientes";
+ let insightText="WhoopSim no dispone de una puntuación válida para esta fecha.";
+ 
+ if(recTone==="verde"){
+   insightTitle="Recuperación óptima";
+   insightText="Tu recuperación es igual o superior al 50 %. Puedes mantener el entrenamiento previsto si también te encuentras bien.";
+ }
+ else if(recTone==="ambar"){
+   insightTitle="Recuperación moderada";
+   insightText="Tu recuperación está entre el 34 % y el 49 %. Conviene adaptar la carga.";
+ }
+ else if(recTone==="rojo"){
+   insightTitle="Recuperación baja";
+   insightText="Tu recuperación es inferior al 34 %. Prioriza el descanso.";
+ }
  const pair=(label,value)=>`<div class="sleep-summary-box"><div class="label">${label}</div><div class="value">${value}</div></div>`;
  const simByDate=new Map(simRows.filter(x=>x&&x.date).map(x=>[x.date,x]));
  const last14=history.slice(-14);
