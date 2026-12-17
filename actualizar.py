@@ -1421,108 +1421,200 @@ def merge_saved_weeks(plan, saved_plan, target_monday):
     return plan
 
 
-def _delete_autoplan_events(first_day, last_day):
-    """Borra los eventos WORKOUT propios [AutoPlan] entre first_day y last_day (ambos incluidos)."""
+def _delete_autoplan_events(today):
+    """Elimina eventos futuros generados por este script en las próximas dos semanas."""
+    monday = today - datetime.timedelta(days=today.weekday())
+    last_day = monday + datetime.timedelta(days=14)
+
     query = urllib.parse.urlencode({
-        "oldest": first_day.isoformat(),
+        "oldest": monday.isoformat(),
         "newest": last_day.isoformat(),
-        "category": "WORKOUT",
     })
+
     existing = api(f"/athlete/{ATHLETE}/events?{query}")
+
     if not isinstance(existing, list):
-        raise RuntimeError("No se pudo consultar el calendario de intervals.icu; no se modificará ningún evento.")
+        raise RuntimeError(
+            "No se pudo consultar el calendario de intervals.icu; "
+            "no se modificará ningún evento."
+        )
+
     deleted = 0
+    prefixes = ("autoplan_", "ia_plan_", "autoplan-", "ia_plan-")
+
     for event in existing:
-        ext = safe_text(event.get("external_id"))
-        if event.get("category") != "WORKOUT" or not ext.startswith("autoplan-") or event.get("id") is None:
+        event_id = event.get("id")
+        if event_id is None:
             continue
-        day = safe_text(event.get("start_date_local"))[:10]
-        if day and not first_day.isoformat() <= day <= last_day.isoformat():
+
+        day = safe_text(
+            event.get("start_date_local") or event.get("start_date")
+        )[:10]
+
+        if not day:
             continue
-        full = api(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}")
+
+        if day < today.isoformat() or day > last_day.isoformat():
+            continue
+
+        full = api(
+            f"/athlete/{ATHLETE}/events/"
+            f"{urllib.parse.quote(str(event_id))}"
+        )
+
         if not isinstance(full, dict):
-            raise RuntimeError(f"No se pudo verificar el evento {event['id']}; no se modificará el calendario.")
-        if "[AutoPlan]" not in safe_text(full.get("description")):
+            raise RuntimeError(
+                f"No se pudo verificar el evento {event_id}; "
+                "no se modificará el calendario."
+            )
+
+        name = safe_text(full.get("name") or event.get("name")).casefold()
+        description = safe_text(
+            full.get("description") or event.get("description")
+        ).casefold()
+        external_id = safe_text(
+            full.get("external_id") or event.get("external_id")
+        ).casefold()
+
+        marked = (
+            "[autoplan]" in name
+            or "[autoplan]" in description
+            or external_id.startswith(prefixes)
+        )
+
+        if not marked:
             continue
-        creator = safe_text(full.get("created_by_id"))
-        if creator and creator != ATHLETE:
-            continue
-        api_request(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}", "DELETE")
+
+        api_request(
+            f"/athlete/{ATHLETE}/events/"
+            f"{urllib.parse.quote(str(event_id))}",
+            "DELETE"
+        )
         deleted += 1
+
     return deleted
 
 
 def sync_weekly_plan(plan, today, week_start=None):
-    """Sube Run/Ride de la semana objetivo a intervals.icu (Paso 2 ya aplicado en el plan).
-
-    Antes de crear nada borra los eventos [AutoPlan] futuros de esa semana para evitar duplicados.
-    El gimnasio nunca se sube: se conserva exclusivamente en datos.js.
-    """
-    monday = week_start or (today - datetime.timedelta(days=today.weekday()))
+    """Sube Run/Ride a intervals.icu después de limpiar los eventos generados previamente."""
+    monday = week_start or (
+        today - datetime.timedelta(days=today.weekday())
+    )
     sunday = monday + datetime.timedelta(days=6)
-    week = next((w for w in plan.get("semanas", []) if w.get("inicio") == monday.isoformat()), None)
+
+    week = next(
+        (w for w in plan.get("semanas", [])
+         if w.get("inicio") == monday.isoformat()),
+        None
+    )
+
     if not week:
         print("Aviso: no se encontró la semana objetivo en la planificación.")
         return {"created": 0, "updated": 0, "deleted": 0, "errors": 0}
 
     desired = []
+
     for day, sessions in week.get("dias", {}).items():
         date = datetime.date.fromisoformat(day)
+
         if date < monday or date > sunday or date < today:
-            continue  # nunca se crean sesiones retrospectivas
-        for session in sessions:
+            continue
+
+        for session_index, session in enumerate(sessions, 1):
             sport = session.get("deporte")
+
             if sport not in ("C", "B"):
-                continue  # el gimnasio se conserva exclusivamente en datos.js
-            key = session.get("clave", "session")
-            title = safe_text(session.get("titulo")) or "Entrenamiento planificado"
+                continue
+
+            sport_name = "Run" if sport == "C" else "Ride"
+            title = (
+                safe_text(session.get("titulo"))
+                or "Entrenamiento planificado"
+            )
+
             description = safe_text(session.get("descripcion_editor"))
             structured = bool(description)
-            if not description:  # respaldo matemático: plantilla clásica por zonas
-                description = workout_description({**session, "_date": day}, week.get("tipo", "estandar"))
+
+            if not description:
+                description = workout_description(
+                    {**session, "_date": day},
+                    week.get("tipo", "estandar")
+                )
+
             if structured:
                 description = clean_intervals_description(
                     description,
-                    "Run" if sport == "C" else "Ride",
+                    sport_name,
                     validate=True
                 )
-            if "[AutoPlan]" not in description:
+
+            if "[autoplan]" not in description.casefold():
                 description = description.rstrip() + "\n\n[AutoPlan]\n"
+
+            external_id = (
+                f"autoplan_{day}_{sport_name.lower()}_{session_index}"
+            )
+
             payload = {
                 "category": "WORKOUT",
                 "start_date_local": day + "T08:00:00",
-                "type": "Run" if sport == "C" else "Ride",
+                "type": sport_name,
                 "name": title,
                 "description": description,
-                "external_id": f"autoplan-{day}-{key}",
+                "external_id": external_id,
             }
+
             if not structured:
                 duration = safe_text(session.get("duracion"))
+
                 if duration_seconds(duration):
                     payload["moving_time"] = duration_seconds(duration)
-                if (isinstance(session.get("carga_estimada"), (int, float))
-                        and math.isfinite(float(session["carga_estimada"]))):
-                    payload["icu_training_load"] = float(session["carga_estimada"])
+
+                if (
+                    isinstance(session.get("carga_estimada"), (int, float))
+                    and math.isfinite(float(session["carga_estimada"]))
+                ):
+                    payload["icu_training_load"] = float(
+                        session["carga_estimada"]
+                    )
+
             desired.append(payload)
 
-    first_day = max(monday, today)
-    deleted = _delete_autoplan_events(first_day, sunday)
+    # Primero se eliminan los eventos anteriores y después se crean los nuevos.
+    deleted = _delete_autoplan_events(today)
+
     created = errors = 0
+
     for payload in desired:
         try:
-            api_request(f"/athlete/{ATHLETE}/events", "POST", payload)
+            api_request(
+                f"/athlete/{ATHLETE}/events",
+                "POST",
+                payload
+            )
             created += 1
+
         except Exception as exc:
             errors += 1
-            print(f"Aviso: no se pudo crear {payload['external_id']} en intervals.icu: {exc}", file=sys.stderr)
+            print(
+                f"Aviso: no se pudo crear {payload['external_id']} "
+                f"en intervals.icu: {exc}",
+                file=sys.stderr
+            )
 
     print(
         f"Calendario intervals.icu (semana {monday}–{sunday}): "
-        f"{created} creados y {deleted} [AutoPlan] anteriores eliminados"
+        f"{created} creados y {deleted} eventos anteriores eliminados"
         + (f"; {errors} errores" if errors else "")
         + "; solo Run/Ride."
     )
-    return {"created": created, "updated": 0, "deleted": deleted, "errors": errors}
+
+    return {
+        "created": created,
+        "updated": 0,
+        "deleted": deleted,
+        "errors": errors
+    }
 
 
 def build_plan_from_interval_events(base_plan, today):
