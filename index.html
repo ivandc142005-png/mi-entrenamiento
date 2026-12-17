@@ -290,19 +290,32 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 .coach-ia-pill i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--pc,#8e96a8);flex:none}
 .coach-ia-pill b{color:#fff;font-weight:750}
 .coach-ia-text{margin:0;font-size:14px;line-height:1.55;color:#d3dbf0;white-space:pre-line}
+/* Actualizar datos = mismo estilo que Generar Plan */
+.refresh-sub{gap:8px;align-items:stretch}
+.plan-link.refresh-btn{min-height:0;padding:3px 9px;gap:5px;font-size:11px;font-weight:650;line-height:normal;border-radius:10px;background:transparent;color:var(--s);box-shadow:none}
+.plan-link.refresh-btn:hover{background:transparent;color:var(--b)}
+.plan-link.refresh-btn .refresh-icon{width:12px;height:12px}
+.plan-link{white-space:nowrap;line-height:normal}
+@media(max-width:520px){.top{flex-wrap:wrap}.top-actions{margin-left:auto}}
+/* Cabecera de Resumen diario, igual que la semanal */
+.resumen-diario .weekly-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.resumen-diario .weekly-head h2{margin:0;font-size:17px;font-weight:800;letter-spacing:-.025em;text-transform:none;color:var(--t)}
+.resumen-diario .weekly-range{font-size:12px;color:var(--s);margin-top:3px;text-transform:capitalize}
+.resumen-diario .weekly-nav{margin:0;gap:6px;flex:none}
+.resumen-diario .weekly-arrow{width:38px;height:36px;padding:0;font-size:19px;border-radius:12px}
 </style></head><body><div class="w">
 <div class="top">
 <div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div>
 <div class="top-actions">
   <div class="refresh-group">
-    <button id="refreshData" class="refresh-btn" type="button" aria-label="Actualizar datos">
-      <svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17.4 6.4L20 12M4 12l2.6 5.6A7 7 0 0 0 18.4 15"/></svg>
-      <span id="refreshLabel">Actualizar datos</span>
-    </button>
     <div class="refresh-sub">
+      <button id="refreshData" class="plan-link refresh-btn" type="button" aria-label="Actualizar datos">
+        <svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17.4 6.4L20 12M4 12l2.6 5.6A7 7 0 0 0 18.4 15"/></svg>
+        <span id="refreshLabel">Actualizar datos</span>
+      </button>
       <button id="generatePlan" class="plan-link" type="button" aria-label="Generar plan semanal con IA">Generar Plan</button>
-      <button id="tokenSettings" class="token-link" type="button">Token</button>
     </div>
+    <button id="tokenSettings" class="token-link" type="button">Token</button>
   </div>
   <button id="th" aria-label="Cambiar tema">◐</button>
 </div>
@@ -554,8 +567,8 @@ function heroDia(f){if(f==HOY)return hero();
  <div style="flex:1;min-width:250px"><span class="pill" style="background:${col}">${ETQ[n-1]}</span><h3>${fut?"Previsión":"Recomendación de ese día"}: ${VT[n-1]}</h3><div class="plan">${fL(f)} · plan: ${pl}</div>
  <div class="chips"><span class="chip">Form <b>${n1(e.fm)}</b> (${sg(e.zF)})</span><span class="chip">VFC <b>${n1(e.h3)} ms</b> (${sg(e.zH)})</span><span class="chip">Pulso <b>${e.rhr}</b></span><span class="chip">Sueño <b>${n1(e.sue,1)} h</b></span></div></div></div>${coach(f,r)}</div>`}
 function diaInner(f){const hh=A.filter(a=>a.f==f);
- const nav=`<div class="wk" style="margin:0"><h2 style="margin:0;flex:1;min-width:220px">Resumen diario · <span style="text-transform:capitalize">${fL(f)}</span>${f==HOY?" · hoy":""}</h2><button class="wb" data-d="-1" ${f<=MINF?"disabled":""}>← Día anterior</button><button class="wb" data-d="0" ${f==HOY?"disabled":""}>Hoy</button><button class="wb" data-d="1" ${f>=MAXF?"disabled":""}>Día siguiente →</button></div>`;
- const acts=f==HOY?"":`<div class="card" style="margin-top:14px"><h2>Actividades de ese día</h2>${hh.length?hh.map(a=>`<button class="act" data-a="${a.i}" style="padding:10px 12px;margin-top:6px;background:var(--c2)">${iconoActividad(a)} · ${a.km?n1(a.km,1)+" km · ":""}${fD(a.s)}<span>${ins(a)} carga ${a.tl}</span></button>`).join(""):`<p class="k" style="margin:0">${f>HOY?"Todavía no hay actividades (día futuro).":"No hay actividades registradas ese día."}</p>`}</div>`;
+ const diaTxt=dt(f).toLocaleDateString("es-ES",{weekday:"short",day:"numeric",month:"short"});
+ const nav=`<div class="weekly-head"><div><h2>Resumen diario</h2><div class="weekly-range">${f==HOY?"Hoy · ":""}${diaTxt}</div></div><div class="wk weekly-nav"><button class="wb weekly-arrow" type="button" data-d="-1" aria-label="Día anterior" ${f<=MINF?"disabled":""}>&lt;</button><button class="wb weekly-arrow" type="button" data-d="1" aria-label="Día siguiente" ${f>=HOY?"disabled":""}>&gt;</button></div></div>`; const acts=f==HOY?"":`<div class="card" style="margin-top:14px"><h2>Actividades de ese día</h2>${hh.length?hh.map(a=>`<button class="act" data-a="${a.i}" style="padding:10px 12px;margin-top:6px;background:var(--c2)">${iconoActividad(a)} · ${a.km?n1(a.km,1)+" km · ":""}${fD(a.s)}<span>${ins(a)} carga ${a.tl}</span></button>`).join(""):`<p class="k" style="margin:0">${f>HOY?"Todavía no hay actividades (día futuro).":"No hay actividades registradas ese día."}</p>`}</div>`;
  return`<div class="card resumen-diario" style="margin-bottom:14px">${nav}<div style="margin-top:14px">${wellnessDashboard(f)}${fasesSueno(f)}${healthMonitor(f)}</div><div style="margin-top:14px">${heroDia(f)}</div>${acts}</div>`}
 const pintaDia=()=>{const diaElement=document.getElementById("dia"),weekElement=document.getElementById("semc");if(diaElement)diaElement.innerHTML=diaInner(DS);if(weekElement)weekElement.innerHTML=semanaInner()};
 const selDia=f=>{DS=cl(f);SO=Math.round((dt(mon(DS))-dt(mon(HOY)))/6048e5);pintaDia()};
