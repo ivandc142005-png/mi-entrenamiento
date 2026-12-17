@@ -280,14 +280,17 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 <div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div>
 <div class="top-actions">
   <div class="refresh-group">
-    <button id="refreshData" class="refresh-btn" type="button" aria-label="Actualizar datos">
-      <svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17.4 6.4L20 12M4 12l2.6 5.6A7 7 0 0 0 18.4 15"/></svg>
-      <span id="refreshLabel">Actualizar datos</span>
-    </button>
-    <button id="tokenSettings" class="token-link" type="button">Token</button>
-  </div>
-  <button id="th" aria-label="Cambiar tema">◐</button>
-</div>
+   <button id="refreshData" class="refresh-btn" type="button" aria-label="Actualizar datos">
+     <svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17.4 6.4L20 12M4 12l2.6 5.6A7 7 0 0 0 18.4 15"/></svg>
+     <span id="refreshLabel">Actualizar datos</span>
+   </button>
+ 
+   <button id="generatePlan" class="refresh-btn" type="button">
+     Generar Plan
+   </button>
+ 
+   <button id="tokenSettings" class="token-link" type="button">Token</button>
+ </div>
 </div><div id="aviso"></div>
 <nav id="nav"><button data-t="hoy" class="on">Hoy y plan</button><button data-t="bici">Ciclismo</button><button data-t="run">Carrera</button><button data-t="gym">Gimnasio</button></nav>
 <section id="hoy" class="on"></section><section id="bici"></section><section id="run"></section><section id="gym"></section>
@@ -306,59 +309,107 @@ const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows
 (function configurarActualizacionGitHub(){
   const button = document.getElementById("refreshData");
   const label = document.getElementById("refreshLabel");
+  const generateButton = document.getElementById("generatePlan");
   const tokenButton = document.getElementById("tokenSettings");
-  if (!button || !label || !tokenButton) return;
+
+  if (!button || !label || !generateButton || !tokenButton) return;
+
   const tokenKey = "gh_token";
   let busy = false;
 
   const readToken = () => {
-    try { return localStorage.getItem(tokenKey) || ""; }
-    catch (e) { alert("Este navegador no permite guardar el token. Revisa sus ajustes de privacidad."); return ""; }
+    try {
+      return localStorage.getItem(tokenKey) || "";
+    } catch (e) {
+      alert("Este navegador no permite guardar el token. Revisa sus ajustes de privacidad.");
+      return "";
+    }
   };
+
   const saveToken = value => {
     try {
       if (value) localStorage.setItem(tokenKey, value);
       else localStorage.removeItem(tokenKey);
       return true;
-    } catch (e) { alert("No se pudo guardar el token en este dispositivo."); return false; }
+    } catch (e) {
+      alert("No se pudo guardar el token en este dispositivo.");
+      return false;
+    }
   };
 
   tokenButton.addEventListener("click", () => {
     if (busy) return;
+
     const current = readToken();
     const answer = prompt(current
       ? "Introduce un nuevo token de GitHub. Déjalo vacío para borrar el token guardado."
       : "Pega tu token personal de GitHub (se guardará solo en este navegador).", "");
+
     if (answer === null) return;
+
     const value = answer.trim();
+
     if (!value) {
-      if (current) { saveToken(""); alert("Token eliminado de este navegador."); }
+      if (current) {
+        saveToken("");
+        alert("Token eliminado de este navegador.");
+      }
       return;
     }
+
     if (saveToken(value)) alert("Token guardado en este navegador.");
   });
 
-  button.addEventListener("click", async () => {
+  async function lanzarWorkflow(generarPlan) {
     if (busy) return;
-    if (!GITHUB_USER || GITHUB_USER === "TU_USUARIO" || !GITHUB_REPO || GITHUB_REPO === "TU_REPOSITORIO" || !GITHUB_WORKFLOW) {
+
+    if (generarPlan && !confirm("¿Generar nuevo plan semanal con IA?")) {
+      return;
+    }
+
+    if (!GITHUB_USER || GITHUB_USER === "TU_USUARIO" ||
+        !GITHUB_REPO || GITHUB_REPO === "TU_REPOSITORIO" ||
+        !GITHUB_WORKFLOW) {
       alert("Configura GITHUB_USER, GITHUB_REPO y GITHUB_WORKFLOW al principio del script antes de usar esta función.");
       return;
     }
+
     let token = readToken();
+
     if (!token) {
-      const entered = prompt("Introduce tu token personal de GitHub. Se guardará en localStorage de este dispositivo.");
+      const entered = prompt(
+        "Introduce tu token personal de GitHub. Se guardará en localStorage de este dispositivo."
+      );
+
       if (entered === null) return;
+
       token = entered.trim();
       if (!token || !saveToken(token)) return;
     }
 
     busy = true;
     button.disabled = true;
+    generateButton.disabled = true;
     button.classList.add("loading");
-    label.textContent = "Lanzando actualización…";
+
+    if (generarPlan) {
+      generateButton.textContent = "Generando plan…";
+    } else {
+      label.textContent = "Lanzando actualización…";
+    }
+
     try {
-      // Endpoint oficial workflow_dispatch; la respuesta 204 solo confirma la aceptación.
       const endpoint = `https://api.github.com/repos/${encodeURIComponent(GITHUB_USER)}/${encodeURIComponent(GITHUB_REPO)}/actions/workflows/${encodeURIComponent(GITHUB_WORKFLOW)}/dispatches`;
+
+      const body = {
+        ref: "main",
+        ...(generarPlan ? {
+          inputs: {
+            generar_plan: "true"
+          }
+        } : {})
+      };
+
       const response = await fetch(endpoint, {
         method: "POST",
         headers: {
@@ -367,30 +418,58 @@ const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows
           "X-GitHub-Api-Version": "2022-11-28",
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ ref: "main" })
+        body: JSON.stringify(body)
       });
+
       if (!response.ok) {
         let detail = "";
-        try { const data = await response.json(); detail = data.message || ""; } catch (_) {}
-        if (response.status === 401 || response.status === 403)
+
+        try {
+          const data = await response.json();
+          detail = data.message || "";
+        } catch (_) {}
+
+        if (response.status === 401 || response.status === 403) {
           throw new Error("GitHub ha rechazado el token o no tiene permisos para ejecutar Actions. Comprueba el token y su permiso Actions: Read and write.");
-        if (response.status === 404)
+        }
+
+        if (response.status === 404) {
           throw new Error("No se encuentra el repositorio o el workflow. Comprueba usuario, repositorio y nombre del archivo YAML.");
+        }
+
         throw new Error(`GitHub respondió ${response.status}${detail ? ": " + detail : "."}`);
       }
-      label.textContent = "Actualizando…";
+
+      if (generarPlan) {
+        generateButton.textContent = "Plan en proceso…";
+      } else {
+        label.textContent = "Actualizando…";
+      }
+
       await new Promise(resolve => setTimeout(resolve, 27000));
-      label.textContent = "Recargando…";
+
+      if (!generarPlan) {
+        label.textContent = "Recargando…";
+      }
+
       window.location.reload();
+
     } catch (error) {
       console.error("Error al lanzar GitHub Actions:", error);
       alert(error.message || "No se pudo lanzar la actualización.");
+
       busy = false;
       button.disabled = false;
+      generateButton.disabled = false;
       button.classList.remove("loading");
       label.textContent = "Actualizar datos";
+      generateButton.textContent = "Generar Plan";
     }
-  });
+  }
+
+  button.addEventListener("click", () => lanzarWorkflow(false));
+  generateButton.addEventListener("click", () => lanzarWorkflow(true));
+
 })();
 document.addEventListener("click",e=>{const t=e.target&&e.target.closest?e.target.closest("[data-whoop-settings],[data-config-save],[data-config-reset]"):null;if(!t)return;if(t.matches('[data-whoop-settings]')){e.preventDefault();openWhoopSettings()}else if(t.matches('[data-config-save]')){WhoopSim.saveConfig();const st=document.getElementById('whoop-save-status');if(st)st.textContent='Configuración guardada en este navegador.'}else if(t.matches('[data-config-reset]')){WhoopSim.resetConfig();openWhoopSettings();const section=document.getElementById('hoy');if(section)section.innerHTML=hoyHtml()}});
 document.addEventListener('input',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-config]'))updateWhoopConfigFromPanel()});
@@ -406,7 +485,12 @@ const mean=a=>{a=asArray(a).map(Number).filter(Number.isFinite);return a.reduce(
 const asArray=v=>Array.isArray(v)?v:[],asObject=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{},safeValues=v=>Array.isArray(v)?v:Object.values(asObject(v)),maxOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.max.apply(null,a):fallback},minOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.min.apply(null,a):fallback};
 const HOY=iso(new Date()),esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const W=(()=>{const base=safeValues(D.bienestar).map(r=>Array.isArray(r)?({f:r[0],ctl:r[1],atl:r[2],rhr:r[3],hrv:r[4],sue:r[5],sc:r[6],vo2:r[7],pasos:r[8],peso:r[9]}):({...asObject(r),f:r&& (r.date??r.f),rhr:r&&(r.restingHR??r.rhr),sue:r&&(r.sleepHours??(r.sleepSecs!=null?Number(r.sleepSecs)/3600:null)),sc:r&&(r.sleepScore??r.sc),vo2:r&&(r.vo2max??r.vo2)})).filter(x=>x&&x.f);const detailed=safeValues(D.bienestarDetallado).filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>{const z=asObject(x),q=asObject(z.source||z.raw||z);const pick=(...ks)=>{for(const k of ks){const v=z[k]??q[k];if(v!==undefined&&v!==null&&v!=="")return v}return null};return {...z,f:z.date??z.f,ctl:z.ctl,atl:z.atl,rhr:z.restingHR??z.rhr,hrv:z.hrv,sue:z.sleepHours??(z.sleepSecs!=null?Number(z.sleepSecs)/3600:null),sc:z.sleepScore??z.sc,vo2:z.vo2max,pasos:z.steps??z.pasos,peso:z.weight??z.peso,sleepSecs:pick("sleepSecs","SleepSecs"),timeInBedSecs:pick("timeInBedSecs","TimeInBedSecs","timeInBed"),remSecs:pick("remSecs","REMSleep","remSleepSecs","REMSeconds"),deepSecs:pick("deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs"),lightSecs:pick("lightSecs","LightSleep","lightSleepSecs","LightSleepSecs"),awakeSecs:pick("awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs"),sleepStart:pick("sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime"),sleepEnd:pick("sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime"),sleepEfficiency:pick("sleepEfficiency","SleepEfficiency"),recoveryScore:pick("recoveryScore","readiness")}});const byDate=new Map(base.map(x=>[x.f,x]));detailed.forEach(x=>{if(x.f)byDate.set(x.f,{...asObject(byDate.get(x.f)),...x})});return Array.from(byDate.values()).sort((a,b)=>String(a.f||"").localeCompare(String(b.f||"")))})();
-const A=asArray(D.act).filter(Array.isArray).map((r,i)=>({i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],v:r[12],dc:r[13],plan:r[14]||null}));
+const A=asArray(D.act).filter(Array.isArray).map((r,i)=>({
+  i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],
+  pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],
+  rpe:r[11],v:r[12],dc:r[13],plan:r[14]||null,
+  coachIA:asObject(r[15] || r.coachIA)
+}));
 const PLAN=asObject(D.planSemanal); if(!Array.isArray(PLAN.semanas))PLAN.semanas=[];
 const semanaPlan=f=>(PLAN.semanas||[]).find(w=>w.inicio===mon(f))||null;
 const planDia=f=>{const w=semanaPlan(f);return w&&w.dias?w.dias[f]||[]:[]};
@@ -818,8 +902,105 @@ function lapsBox(a,S){const L=(S&&S.l&&S.l.length?S.l:null)||(asObject(D.vueltas
  return box("Vueltas e intervalos",tabla(["Vuelta","Duración","Dist.",...asArray(defs.map(d=>d[0]))],rows).replace("<table>",'<table class="lp">')+`<p class="k">Cada celda: media en negrita y mínimo / máximo debajo${run?" (ritmo: más lento / más rápido; cadencia en pasos por minuto)":""}.</p>`)}
 function curvaSvg(cu,c4){const K=[[5,"5 s"],[60,"1 min"],[300,"5 min"],[1200,"20 min"]],M=maxOf(K.flatMap(([k])=>[cu&&cu[k]||0,c4&&c4[k]||0]))*1.15||1,w=560,h=200,g=w/4;
  return`<svg viewBox="0 0 ${w} ${h}">${K.map(([k,l],i)=>{const x=i*g+g*.14,bw=g*.3,a1=(cu[k]||0)/M*(h-50),a2=(c4&&c4[k]||0)/M*(h-50);return`<rect x="${x}" y="${h-30-a1}" width="${bw}" height="${a1}" rx="5" fill="#38bdf8"/><rect x="${x+bw+4}" y="${h-30-a2}" width="${bw}" height="${a2}" rx="5" fill="#8b93a7" opacity=".55"/><text x="${x+bw/2}" y="${h-34-a1}" text-anchor="middle" class="t">${cu[k]??"–"}</text><text x="${x+bw*1.5+4}" y="${h-34-a2}" text-anchor="middle" class="t">${c4&&c4[k]||"–"}</text><text x="${i*g+g/2}" y="${h-10}" text-anchor="middle" class="t">${l}</text>`}).join("")}</svg><div class="leg"><span><i style="background:#38bdf8"></i>Esta sesión (W)</span><span><i style="background:#8b93a7"></i>Mejor de 42 días (W)</span></div>`}
-function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?gymFor(a):null,xl=["0",Math.round(a.s/60)+" min"],M=(l,v,u="")=>v==null||v===""?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
- const nota=D.notas&&D.notas[a.f+"|"+a.n]||(o?"Registrado con Bevel":""),ok=S&&S.hr&&S.hr.length>1;
+function coachIAHtml(a) {
+  const coach = asObject(a && a.coachIA);
+
+  if (!coach.resumen) return "";
+
+  const cumplimiento = Number(coach.cumplimiento);
+  const fatiga = String(coach.fatiga || "—");
+  const fatigaNormalizada = fatiga.toLowerCase();
+
+  const colorCumplimiento = !Number.isFinite(cumplimiento)
+    ? "var(--s)"
+    : cumplimiento >= 80
+      ? "#30D158"
+      : cumplimiento >= 60
+        ? "#FF9F0A"
+        : "#FF453A";
+
+  const colorFatiga = fatigaNormalizada === "baja"
+    ? "#30D158"
+    : fatigaNormalizada === "media"
+      ? "#FF9F0A"
+      : fatigaNormalizada === "alta"
+        ? "#FF453A"
+        : "var(--s)";
+
+  const parrafos = String(coach.resumen)
+    .split(/\n\s*\n/)
+    .map(p => p.trim())
+    .filter(Boolean)
+    .map(p => `<p>${esc(p)}</p>`)
+    .join("");
+
+  return `
+    <div style="
+      margin:12px 0;
+      padding:18px;
+      border-radius:20px;
+      background:linear-gradient(145deg,#202b3d,#151b27);
+      border:1px solid #ffffff12;
+      color:#f2f4f8;
+    ">
+      <h2 style="
+        margin:0 0 13px;
+        font-size:16px;
+        font-weight:800;
+        color:#fff;
+        text-transform:none;
+        letter-spacing:-.02em;
+      ">Resumen del entrenador</h2>
+
+      <div style="
+        display:flex;
+        flex-wrap:wrap;
+        gap:7px;
+        margin-bottom:15px;
+      ">
+        <span style="
+          padding:5px 11px;
+          border-radius:99px;
+          background:${colorCumplimiento}20;
+          color:${colorCumplimiento};
+          font-size:11px;
+          font-weight:750;
+          border:1px solid ${colorCumplimiento}45;
+        ">Cumplimiento: ${Number.isFinite(cumplimiento) ? esc(cumplimiento) + "%" : "—"}</span>
+
+        <span style="
+          padding:5px 11px;
+          border-radius:99px;
+          background:${colorFatiga}20;
+          color:${colorFatiga};
+          font-size:11px;
+          font-weight:750;
+          border:1px solid ${colorFatiga}45;
+        ">Fatiga: ${esc(fatiga)}</span>
+      </div>
+
+      <div style="
+        display:grid;
+        gap:10px;
+        font-size:13px;
+        line-height:1.6;
+        color:#d5dce8;
+      ">
+        ${parrafos}
+      </div>
+    </div>
+  `;
+}
+ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?gymFor(a):null,xl=["0",Math.round(a.s/60)+" min"],M=(l,v,u="")=>v==null||v===""?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
+ const notaOriginal=D.notas&&D.notas[a.f+"|"+a.n]||(o?"Registrado con Bevel":"");
+
+const nota=String(notaOriginal)
+  .split(/\r?\n/)
+  .filter(line => !line.trim().startsWith("🤖 [Coach IA]"))
+  .join("\n")
+  .trim();
+
+const ok=S&&S.hr&&S.hr.length>1;
  const t4=o?[M("Duración",fD(a.s)),M("Peso máx",smax(o)," kg"),M("Carga",a.tl),M("Volumen",Math.round(gymVolumeFor(a)??vol(o))," kg")]:a.t=="G"?[M("Duración",fD(a.s)),M("FC media",a.hr," lpm"),M("Carga",a.tl),M("RPE",a.rpe??"–","/10")]:[M("Duración",fD(a.s)),M("Distancia",a.km?n1(a.km,1):"–"," km"),M("Carga",a.tl),a.d?M("Desnivel +",a.d," m"):M("FC media",a.hr," lpm")];
  const mas=[M("FC media",a.hr," lpm"),M("FC máx",a.hx," lpm"),M("Potencia media",a.pm," W"),M("NP",a.np," W"),a.np?M("IF",n1(a.np/C.ftp,2))+M("VI",n1(a.np/a.pm,2)):"",a.t=="B"?M("Velocidad",n1(a.v*3.6,1)," km/h"):"",a.t=="C"?M("Ritmo",fP(a.v)," /km")+M("Eficiencia",n1(a.v*60/a.hr,2)):"",a.t!="G"?M("RPE",a.rpe," /10"):"",a.dc!=null&&a.s>=3600?M("Desacople",n1(a.dc,1)," %"):""].join("");
  const nd=`<div class="k" style="margin:0">Gráfica no disponible: ejecuta actualizar_streams.ps1 para descargar la serie de esta sesión.</div>`;
@@ -831,7 +1012,11 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
  const pw=showPower?box("Potencia y curva de potencia",(wattsOk&&S.w.length>1?activityChartMarkup("chart-pw-"+a.i):`<div class="k" style="margin:0">${powerSummary?`Potencia media ${a.pm??"–"} W · NP ${a.np??"–"} W.`:"Hay datos de potencia, pero no suficientes muestras para dibujar la gráfica de esta sesión."}</div>`)+`<h2 style="margin:18px 0 8px">Curva de potencia</h2>`+(curveOk?curvaSvg(S.c,D.curva42||{}):`<div class="k" style="margin:0">No hay muestras suficientes para calcular la curva de esta sesión.</div>`)) : "";
  const sp=(a.t=="B"||a.t=="C")?box(a.t=="B"?"Velocidad":"Ritmo",S&&S.v&&S.v.length>1?(a.t=="B"?activityChartMarkup("chart-sp-"+a.i)+`<div class="k">km/h · media ${n1(a.v*3.6,1)}</div>`:activityChartMarkup("chart-sp-"+a.i)+`<div class="k">min/km · media ${fP(a.v)} · más arriba = más rápido</div>`):`<div class="k" style="margin:0">Serie no disponible (actualizar_streams.ps1). Media: ${a.t=="B"?n1(a.v*3.6,1)+" km/h":fP(a.v)+" /km"}.</div>`):"";
  return`<div class="row" style="align-items:center;gap:10px;margin-bottom:8px">${obtenerIconoDeporte(a.t,"lg")}<span class="bd" style="color:${TC[a.t]}">${TN[a.t]}</span> ${ins(a)}</div><h1>${esc(a.n)}</h1><div class="k" style="margin:0 0 14px;text-transform:capitalize">${fL(a.f)}</div>${a.plan?`${planBar(a.plan,true)}<div class="activity-quick"><div><span>Duración</span><b>${fD(a.s)}</b></div><div><span>Distancia</span><b>${n1(a.km,1)} km</b></div><div><span>Carga</span><b>${a.tl}</b></div><div><span>Tipo</span><b>${a.t==="B"?(a.n.toLowerCase().includes("endurance")?"Endurance":"Ciclismo"):"Carrera"}</b></div></div><div class="activity-plan-head">${a.hr?`${Math.round(a.s/60)}min @ ${a.hr}bpm`:`${Math.round(a.s/60)}min`}</div>${completedPlanHtml(a)}`:""}
- ${box("Resumen del entrenador",resumen(a))}${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}${hr}
+ ${a.coachIA && a.coachIA.resumen
+  ? coachIAHtml(a)
+  : box("Resumen del entrenador",resumen(a))
+}
+${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}
  ${o?box("Ejercicios, series × reps y pesos",tablaGym(o,prevGym(a))):a.t=="G"?box("Ejercicios y pesos",`<p class="k" style="margin:0">Esta sesión no trae ejercicios en intervals.icu (sin descripción ni mensajes): solo tiempo y pulso del reloj.</p>`):""}${pw}${sp}${lapsBox(a,S)}${comparar(a)}${box("Notas originales de intervals.icu",nota?`<p style="margin:0">${esc(nota)}</p>`:'<span class="k">Sin notas en esta actividad.</span>')}`}
 const abrir=i=>{Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});Object.keys(activityCharts||{}).forEach(k=>delete activityCharts[k]);const content=document.getElementById("dc"),drawer=document.getElementById("dr");if(!content||!drawer||!A[i])return;content.innerHTML=detalle2(A[i]);drawer.scrollTop=0;if(document.body)document.body.classList.add("open");if(typeof requestAnimationFrame==="function")requestAnimationFrame(()=>renderActivityCharts(A[i]))},cerrar=()=>{if(document.body)document.body.classList.remove("open")};
 document.addEventListener("click",e=>{const target=e.target;if(!target||!target.closest)return;const planEl=target.closest("[data-plan]");if(planEl){openPlanFromButton(planEl);return}const el=target.closest("[data-a]");if(el)abrir(+el.dataset.a)});
