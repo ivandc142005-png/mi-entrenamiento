@@ -2819,7 +2819,7 @@ for _activity_id, _row in activity_rows_by_id.items():
 plan_semanal = build_weekly_plan(wellness_rows, now)
 
 if PLAN_MODE:
-    plan_context = _training_volume_4_weeks(activities, now)
+    plan_context = _weekly_plan_context_from_saved_data(activities, act_rows, now)
 
     # Gemini genera la semana siguiente usando las zonas reales.
     plan_semanal = generate_gemini_coach_plan(
