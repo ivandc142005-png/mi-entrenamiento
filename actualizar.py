@@ -2,7 +2,6 @@
 """Actualiza datos.js desde intervals.icu. Solo usa la biblioteca estándar."""
 import os, json, base64, urllib.request, urllib.error, urllib.parse, datetime, re, math, sys, time
 from pathlib import Path
-
 ATHLETE = "i582249"  # mismo atleta que actualizar_streams.ps1
 BASE = "https://intervals.icu/api/v1"
 STEP = 15
@@ -10,11 +9,11 @@ LTHR = 172
 MAX_STREAM_ACTIVITIES = 15
 ROOT = Path(__file__).resolve().parent
 DATA_FILE = ROOT / "datos.js"
-
 KEY = os.environ.get("INTERVALS_API_KEY", "").strip()
 if not KEY:
     raise SystemExit("Falta la variable de entorno INTERVALS_API_KEY.")
 AUTH = "Basic " + base64.b64encode(("API_KEY:" + KEY).encode("ascii")).decode("ascii")
+
 
 def api_request(path, method="GET", payload=None):
     """Llama a la API. Solo reintenta GET: repetir un POST tras un timeout
@@ -38,8 +37,10 @@ def api_request(path, method="GET", payload=None):
                 raise
             time.sleep(2 ** attempt)
 
+
 def api(path):
     return api_request(path, "GET")
+
 
 def number(obj, *keys, default=None):
     for key in keys:
@@ -49,8 +50,10 @@ def number(obj, *keys, default=None):
             except (TypeError, ValueError): pass
     return default
 
+
 def rounded(v, n=1):
     return None if v is None else round(v, n)
+
 
 def activity_type(t):
     if t in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide"): return "B"
@@ -58,11 +61,14 @@ def activity_type(t):
     if t in ("WeightTraining", "Workout"): return "G"
     return "O"
 
+
 def date_of(a):
     return str(a.get("start_date_local") or a.get("start_date") or "")[:10]
 
+
 def safe_text(v):
     return str(v).strip() if v is not None else ""
+
 
 def get_streams(aid):
     result = api(f"/activity/{urllib.parse.quote(str(aid))}/streams.json?types=time,watts,heartrate,velocity_smooth,cadence,distance")
@@ -78,6 +84,7 @@ def get_streams(aid):
             elif isinstance(v, list): out[k] = v
     return out
 
+
 def sample(values):
     if not values: return []
     out=[]
@@ -85,6 +92,7 @@ def sample(values):
         block=[float(x) for x in values[i:i+STEP] if x is not None]
         out.append(round(sum(block)/len(block), 1) if block else 0)
     return out
+
 
 def distance_stream_m(streams):
     """Distancia acumulada en metros, usando distance o velocidad como respaldo."""
@@ -123,6 +131,7 @@ def distance_stream_m(streams):
         previous_t=current_t; previous_v=v
     return out
 
+
 def sample_distance_km(values):
     """Muestrea la distancia acumulada al final de cada bloque de 15 s, en km."""
     if not values: return []
@@ -137,6 +146,7 @@ def sample_distance_km(values):
             except (TypeError,ValueError): pass
         out.append(round(block[-1]/1000,2) if block else None)
     return out
+
 
 def best_efforts(watts):
     """Mejores medias móviles de 5 s, 1, 5 y 20 min.
@@ -179,6 +189,7 @@ def best_efforts(watts):
             result[str(seconds)]=round(best)
     return result
 
+
 def hr_zones(hr):
     zones=[0,0,0,0,0]
     for x in hr or []:
@@ -187,6 +198,7 @@ def hr_zones(hr):
         idx=0 if p<.85 else 1 if p<.90 else 2 if p<.95 else 3 if p<1 else 4
         zones[idx]+=1
     return [round(x/60,1) for x in zones]
+
 
 def stat(values, start, end, digits=0):
     if not values or end <= start: return [None,None,None]
@@ -197,6 +209,7 @@ def stat(values, start, end, digits=0):
             except (TypeError,ValueError): pass
     if not vals: return [None,None,None]
     return [round(sum(vals)/len(vals),digits),round(min(vals),digits),round(max(vals),digits)]
+
 
 def laps_for(aid, streams):
     try: payload=api(f"/activity/{urllib.parse.quote(str(aid))}/intervals")
@@ -216,6 +229,7 @@ def laps_for(aid, streams):
         row += stat(streams.get("cadence"),start,end,0)
         rows.append(row)
     return rows
+
 
 def parse_gym_description(description):
     """Lee el formato por bloques que exporta Bevel en description.
@@ -267,6 +281,7 @@ def parse_gym_description(description):
                 current = re.sub(r"\s+", " ", line.rstrip(" .")).strip()
     return {exercise: ",".join(sets) for exercise, sets in found.items() if sets}
 
+
 def gym_summary(exercises):
     """Calcula series, peso máximo y volumen (kg × repeticiones)."""
     total_volume = 0.0
@@ -280,6 +295,7 @@ def gym_summary(exercises):
             max_weight = max(max_weight, w)
     return {"series": total_sets, "pesoMax": round(max_weight, 2), "volumen": round(total_volume, 2)}
 
+
 def duration_seconds(label):
     """Estimación central de duraciones expresadas como '60–70 min' o '2–3 h'."""
     nums = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:[.,]\d+)?", str(label))]
@@ -287,6 +303,7 @@ def duration_seconds(label):
         return None
     amount = sum(nums) / len(nums)
     return int(round(amount * (3600 if re.search(r"\bh\b|hora", str(label), re.I) else 60)))
+
 
 def workout_description(session, week_kind):
     """Genera texto estructurado compatible con el editor de intervals.icu."""
@@ -398,11 +415,9 @@ def workout_description(session, week_kind):
     return "\n\n".join(blocks) + "\n\n[AutoPlan]\n"
 
 
-
 GEMINI_MODEL = "gemini-3.8-flash"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
-
 TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
 - Logística: Entre semana en Badajoz sin bici (solo correr y gym); bici de gravel en el pueblo (disponible viernes a domingo).
 - Objetivo principal: 114 Gravel Race Express (68 km, +484 m) el domingo 7 de marzo de 2027 (competitiva).
@@ -426,8 +441,6 @@ TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
 - Nutrición recordatorio: ~140 g proteína/día, 5 comidas, 60 g carbohidratos/hora en salidas largas de bici.
 """
 
-def _coach_date(today):
-    return today.isoformat()
 
 def _recent_coach_context(activities, wellness_detail, today):
     """Prepara únicamente el contexto de entrenamiento y wellness de los últimos 14 días."""
@@ -527,8 +540,6 @@ def _gemini_urlopen(request, timeout=90, attempts=4):
             if exc.code not in (429, 503) or attempt == attempts:
                 raise
             error = exc
-        except (urllib.error.URLError, TimeoutError):
-            raise
 
         print(
             f"Aviso: Gemini falló ({error}); "
@@ -558,7 +569,6 @@ PLAN_FTP_W = 232
 PLAN_DOMINGO_PCT_MIN, PLAN_DOMINGO_PCT_MAX = 63, 69   # 145-160 W con FTP 232 W
 PLAN_RUN_DURO_PCT_LTHR = 90                           # >= Z3 (155 bpm / 172 bpm)
 PLAN_RIDE_DURO_PCT_FTP = 71                           # > 165 W (límite alto de Z2)
-
 PLAN_RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -962,6 +972,7 @@ def _apply_gemini_to_week(fallback_plan, analysis, sessions, target_monday):
     fallback_plan["origen_planificacion"] = "Gemini API · gemini-3.8-flash"
     return fallback_plan
 
+
 def _fallback_daily_analysis(wellness_detail, today, reason):
     """Resumen determinista y prudente para que el dashboard nunca quede sin análisis."""
     start = today - datetime.timedelta(days=13)
@@ -997,6 +1008,7 @@ def _fallback_daily_analysis(wellness_detail, today, reason):
         f"Respaldo determinista: {suffix}. Por prudencia, hoy la recomendación es {recommendation}. "
         "Mantén los días suaves realmente suaves y no añadas intensidad ni volumen por iniciativa propia."
     )
+
 
 def _plan_system_prompt():
     return (
@@ -1245,6 +1257,7 @@ def sync_weekly_plan(plan, today, week_start=None):
     )
     return {"created": created, "updated": 0, "deleted": deleted, "errors": errors}
 
+
 def _js_value_end(source, start, key):
     """Devuelve el índice exclusivo del valor JS, admitiendo compuestos y escalares."""
     i = start
@@ -1371,11 +1384,13 @@ def js_upsert_property(source, key, value):
     comma = "" if prefix.endswith("{") else ","
     return prefix + comma + "\n" + key + ":" + payload + "\n" + source[end:]
 
+
 def mean_or_none(values):
     vals=[float(v) for v in values if v is not None and math.isfinite(float(v))]
     return round(sum(vals)/len(vals),2) if vals else None
 
-def weekly_sessions(kind, ftp=None):
+
+def weekly_sessions(kind):
     """Plantillas de sesiones para la estructura semanal solicitada."""
     if kind == "carga":
         gym={"titulo":"Gimnasio · progresión","duracion":"60–70 min","intensidad":"RPE 7–8/10","descripcion":"Trabajo de fuerza con progresión moderada en los básicos. Mantén 1–3 repeticiones en recámara; no busques el fallo."}
@@ -1410,6 +1425,7 @@ def weekly_sessions(kind, ftp=None):
         5:[item("B","bike",sat)],
         6:[item("B","bike",sun)],
     }
+
 
 def build_weekly_plan(wellness_rows, today):
     """Clasifica la semana con Form (TSB) y una señal aguda combinada de VFC+sueño."""
@@ -1571,6 +1587,7 @@ def parse_workout_structure(description):
             weighted += st["min"]*b["reps"]/60 * factor*factor*100
     return blocks, round(total*60), round(weighted) if total else None
 
+
 def compliance_score(actual_seconds, actual_load, planned_seconds, planned_load):
     """Puntuación simétrica: 50 % duración y 50 % carga/intensidad."""
     def similarity(a, p):
@@ -1585,12 +1602,12 @@ def compliance_score(actual_seconds, actual_load, planned_seconds, planned_load)
     load_delta=(actual_load/planned_load-1)*100 if actual_load is not None and planned_load else None
     comments=[]
     if duration_delta is not None:
-        if duration_delta < -.10: comments.append(f"duración {abs(round(duration_delta))} % inferior a la prevista")
-        elif duration_delta > .10: comments.append(f"duración {round(duration_delta)} % superior a la prevista")
+        if duration_delta < -10: comments.append(f"duración {abs(round(duration_delta))} % inferior a la prevista")
+        elif duration_delta > 10: comments.append(f"duración {round(duration_delta)} % superior a la prevista")
         else: comments.append("duración muy próxima al objetivo")
     if load_delta is not None:
-        if load_delta < -.10: comments.append(f"carga {abs(round(load_delta))} % inferior a la prevista")
-        elif load_delta > .10: comments.append(f"carga {round(load_delta)} % superior a la prevista")
+        if load_delta < -10: comments.append(f"carga {abs(round(load_delta))} % inferior a la prevista")
+        elif load_delta > 10: comments.append(f"carga {round(load_delta)} % superior a la prevista")
         else: comments.append("carga muy próxima al objetivo")
     if score >= 95: verdict="Sesión prácticamente clavada al plan"
     elif score >= 85: verdict="Sesión muy bien ajustada al entrenamiento previsto"
@@ -1598,6 +1615,7 @@ def compliance_score(actual_seconds, actual_load, planned_seconds, planned_load)
     elif score >= 50: verdict="Cumplimiento parcial; hubo diferencias relevantes"
     else: verdict="La sesión se alejó bastante de lo planificado"
     return score, verdict + (": " + "; ".join(comments) + "." if comments else ".")
+
 
 def build_training_links(activities, act_rows, weekly_plan, oldest, today):
     """Relaciona actividades Run/Ride con WORKOUT del día y exporta planes por deporte."""
@@ -1672,8 +1690,350 @@ def build_training_links(activities, act_rows, weekly_plan, oldest, today):
         link={"titulo":plan["titulo"],"duracion":plan["duracion"],"duracionSeg":plan["duracionSeg"],"carga":plan.get("carga") or plan.get("cargaEstimada"),
               "cargaPrevistaReal":plan.get("carga"),"bloques":plan["bloques"],"notas":plan.get("notas") or "",
               "puntuacion":score,"comentario":comment,"fecha":day,"origen":plan.get("tipo")}
-        row.append(link); links[f"{day}|{sport}|{actual_seconds}"]=link
+        while len(row) < 15:
+            row.append(None)
+        row[14] = link
+        links[f"{day}|{sport}|{actual_seconds}"] = link
     return plan_catalog,links
+
+
+def first_value(obj, *keys):
+    """Busca alias en wellness y en sus bloques custom anidados, sin inventar valores."""
+    wanted={re.sub(r"[^a-z0-9]", "", str(k).lower()) for k in keys}
+    stack=[obj]; seen=set()
+    while stack:
+        current=stack.pop(0)
+        if isinstance(current,dict):
+            marker=id(current)
+            if marker in seen: continue
+            seen.add(marker)
+            for key,value in current.items():
+                normalized=re.sub(r"[^a-z0-9]", "", str(key).lower())
+                if normalized in wanted and value is not None and value != "": return value
+            for key,value in current.items():
+                if isinstance(value,(dict,list)):
+                    stack.append(value)
+        elif isinstance(current,list):
+            for item in current:
+                if isinstance(item,dict):
+                    name=item.get("key") or item.get("name") or item.get("field") or item.get("label")
+                    if name is not None and re.sub(r"[^a-z0-9]", "", str(name).lower()) in wanted:
+                        value=item.get("value")
+                        if value is not None and value != "": return value
+                    stack.append(item)
+    return None
+
+
+def as_seconds(value):
+    """Convierte a float finito una duración ya expresada en segundos."""
+    if value is None: return None
+    try:
+        n=float(value)
+        return n if math.isfinite(n) else None
+    except (TypeError,ValueError): return None
+
+
+def _read_js_array_property(source, key):
+    """Lee una propiedad de array JSON de nivel superior en datos.js sin ejecutar JavaScript."""
+    match = re.search(r"(?m)^\s*" + re.escape(key) + r"\s*:", source)
+    if not match:
+        return []
+    i = match.end()
+    while i < len(source) and source[i].isspace():
+        i += 1
+    if i >= len(source) or source[i] != "[":
+        return []
+    depth = 0
+    in_string = False
+    quote = ""
+    escaped = False
+    for j in range(i, len(source)):
+        char = source[j]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                in_string = False
+            continue
+        if char in ('"', "'", "`"):
+            in_string = True
+            quote = char
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            depth -= 1
+            if depth == 0:
+                try:
+                    value = json.loads(source[i:j + 1])
+                    return value if isinstance(value, list) else []
+                except (ValueError, TypeError):
+                    return []
+    return []
+
+
+def _coach_time_in_zones(values, bounds, labels, include_zero=False):
+    """Cuenta segundos por zona a partir de streams muestreados a 1 Hz."""
+    totals = [0] * len(labels)
+    for raw in values or []:
+        try:
+            value = float(raw)
+            if not math.isfinite(value) or value < 0 or (value == 0 and not include_zero):
+                continue
+        except (TypeError, ValueError):
+            continue
+        index = len(bounds) - 1
+        for i, upper in enumerate(bounds):
+            if value < upper:
+                index = i
+                break
+        totals[index] += 1
+    total = sum(totals)
+    if not total:
+        return None
+    return {labels[i]: {"segundos": totals[i], "minutos": round(totals[i] / 60, 1),
+                        "porcentaje": round(100 * totals[i] / total, 1)}
+            for i in range(len(labels))}
+
+
+def _coach_activity_payload(activity, streams, wellness_row, description):
+    kind = safe_text(activity.get("type"))
+    seconds = int(number(activity, "moving_time", default=0) or 0)
+    distance = number(activity, "distance")
+    speed = number(activity, "average_speed")
+    avg_hr = number(activity, "average_heartrate")
+    max_hr = number(activity, "max_heartrate")
+    avg_watts = number(activity, "average_watts")
+    np_watts = number(activity, "icu_weighted_avg_watts", "weighted_average_watts")
+    watts = (streams or {}).get("watts") or []
+    hr_stream = (streams or {}).get("heartrate") or []
+    is_run = kind in ("Run", "TrailRun", "VirtualRun")
+    is_ride = kind in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide")
+    is_gym = kind in ("WeightTraining", "Workout")
+    hr_bounds = [125, 155, 170, 185, float("inf")]
+    hr_labels = ["Z1 (<125)", "Z2 (125-154)", "Z3 (155-169)", "Z4 (170-184)", "Z5 (>184)"]
+    # Las zonas del dashboard se expresan como porcentajes de LTHR; se respetan
+    # los cortes explícitos del perfil para la carrera.
+    hr_zones = _coach_time_in_zones(hr_stream, hr_bounds, hr_labels) if hr_stream else None
+    power_zones = None
+    if is_ride and watts:
+        power_zones = _coach_time_in_zones(
+            watts, [0.55 * 232, 0.75 * 232, 0.90 * 232, 1.00 * 232, 1.05 * 232, 1.20 * 232, float("inf")],
+            ["Z1 (<55% FTP)", "Z2 (55-74%)", "Z3 (75-89%)", "Z4 (90-99%)",
+             "Z5 (100-104%)", "Z6 (105-119%)", "Z7 (>=120%)"],
+            include_zero=True
+        )
+    exercises = parse_gym_description(description) if is_gym else {}
+    pace_min_km = round(1000 / speed / 60, 2) if is_run and speed and speed > 0 else None
+    speed_kmh = round(speed * 3.6, 2) if speed and speed > 0 else None
+    return {
+        "fecha": date_of(activity),
+        "deporte": kind,
+        "nombre": safe_text(activity.get("name")) or "Actividad",
+        "duracion_min": round(seconds / 60, 1) if seconds else None,
+        "distancia_km": round(distance / 1000, 2) if distance is not None else None,
+        "desnivel_positivo_m": rounded(number(activity, "total_elevation_gain"), 0),
+        "potencia_media_W": rounded(avg_watts, 0),
+        "potencia_normalizada_W": rounded(np_watts, 0),
+        "velocidad_media_kmh": speed_kmh,
+        "ritmo_min_km": pace_min_km,
+        "FC_media_bpm": rounded(avg_hr, 0),
+        "FC_maxima_bpm": rounded(max_hr, 0),
+        "tiempo_zonas_FC": hr_zones,
+        "tiempo_zonas_potencia": power_zones,
+        "gimnasio_ejercicios_series_pesos": exercises or None,
+        "wellness_mismo_dia": ({
+            "VFC_RMSSD_ms": wellness_row.get("hrv"),
+            "FC_reposo_bpm": wellness_row.get("restingHR"),
+            "sueno_horas": wellness_row.get("sleepHours"),
+            "calidad_sueno": wellness_row.get("sleepScore"),
+            "recovery_score": wellness_row.get("recoveryScore")
+        } if wellness_row else None)
+    }
+
+
+def _read_js_value_property(source, key):
+    """Lee un valor JSON de primer nivel de datos.js sin ejecutar JavaScript."""
+    match = re.search(r"(?m)^\s*" + re.escape(key) + r"\s*:", source)
+    if not match:
+        return None
+    i = match.end()
+    while i < len(source) and source[i].isspace():
+        i += 1
+    end = _js_value_end(source, i, key)
+    try:
+        return json.loads(source[i:end])
+    except (ValueError, TypeError):
+        return None
+
+
+def _planned_session_for_day(plan, day, kind):
+    if not isinstance(plan, dict):
+        return None
+    for week in plan.get("semanas", []):
+        if week.get("inicio", "") <= day <= week.get("fin", ""):
+            for session in week.get("dias", {}).get(day, []):
+                if (kind in ("Run", "TrailRun", "VirtualRun") and session.get("deporte") == "C") or (
+                    kind in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide")
+                    and session.get("deporte") == "B"
+                ):
+                    return session
+    return None
+
+
+def _wellness_7d_summary(wellness_detail, day):
+    start = day - datetime.timedelta(days=6)
+    rows = [r for r in wellness_detail if r.get("date") and
+            start.isoformat() <= r["date"] <= day.isoformat()]
+    return {
+        "desde": start.isoformat(), "hasta": day.isoformat(),
+        "VFC_RMSSD_media": mean_or_none([r.get("hrv") for r in rows]),
+        "pulso_reposo_medio_bpm": mean_or_none([r.get("restingHR") for r in rows]),
+        "sueno_medio_h": mean_or_none([r.get("sleepHours") for r in rows]),
+        "carga_media_ATL": mean_or_none([r.get("atl") for r in rows]),
+        "CTL_medio": mean_or_none([r.get("ctl") for r in rows]),
+        "dias_con_datos": len(rows),
+    }
+
+
+def _generate_post_workout_comment(context):
+    if not GEMINI_API_KEY:
+        raise RuntimeError("No está definida GEMINI_API_KEY.")
+    system_prompt = """Eres el entrenador personal de Iván. Analiza una sesión Run o Ride con criterio deportivo conservador.
+Devuelve exclusivamente JSON válido con exactamente estas claves:
+{"resumen":"2-3 párrafos breves en español","fatiga":"baja|media|alta","cumplimiento":85}
+El resumen debe valorar ejecución, ritmo/vatios respecto al objetivo planificado y recuperación. Usa los streams y tiempos en zonas; no inventes datos ausentes. Recovery Score >= 50% es verde/normal y no implica fatiga por sí solo. FTP 232 W, LTHR 172 bpm. Carrera Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici Z2 150-165 W; fondo largo 145-160 W y pulso <145 bpm."""
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text":
+            "Devuelve el objeto JSON solicitado para esta sesión:\n" +
+            json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+        }]}],
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 700}
+    }
+    request = urllib.request.Request(
+        GEMINI_URL, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY,
+                 "User-Agent": "training-dashboard-gemini/1.0"}, method="POST"
+    )
+    result = _gemini_urlopen(request)
+    candidates = result.get("candidates") or []
+    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
+    raw = "".join(safe_text(part.get("text")) for part in parts if isinstance(part, dict)).strip()
+    if not raw:
+        raise ValueError("Gemini devolvió una respuesta vacía.")
+    coach = json.loads(raw)
+    if not isinstance(coach, dict) or set(coach) != {"resumen", "fatiga", "cumplimiento"}:
+        raise ValueError("JSON Coach IA: claves no válidas.")
+    if not isinstance(coach["resumen"], str) or not coach["resumen"].strip():
+        raise ValueError("JSON Coach IA: resumen vacío.")
+    if coach["fatiga"] not in ("baja", "media", "alta"):
+        raise ValueError("JSON Coach IA: fatiga debe ser baja, media o alta.")
+    if isinstance(coach["cumplimiento"], bool) or not isinstance(coach["cumplimiento"], (int, float)):
+        raise ValueError("JSON Coach IA: cumplimiento debe ser numérico.")
+    if not 0 <= coach["cumplimiento"] <= 100:
+        raise ValueError("JSON Coach IA: cumplimiento fuera de 0-100.")
+    coach["cumplimiento"] = int(round(coach["cumplimiento"]))
+    coach["resumen"] = coach["resumen"].strip()
+    return coach
+
+
+def generate_post_workout_comments(activities, activity_rows_by_id,
+                                   coach_streams, wellness_detail, today, saved_plan):
+    """Analiza Run/Ride recientes sin [Coach IA]; WeightTraining queda excluido."""
+    wellness_by_date = {row.get("date"): row for row in wellness_detail if row.get("date")}
+    cutoff = (today - datetime.timedelta(days=2)).isoformat()
+    analysed = skipped = 0
+    for activity in activities:
+        day = date_of(activity)
+        if not day or day < cutoff or day > today.isoformat():
+            continue
+        kind = safe_text(activity.get("type"))
+        if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide",
+                        "EBikeRide", "IndoorRide", "Run", "TrailRun", "VirtualRun"):
+            continue
+        activity_id = activity.get("id")
+        if activity_id is None:
+            continue
+        activity_id = str(activity_id)
+        try:
+            detail = api(f"/activity/{urllib.parse.quote(activity_id)}")
+            merged = {**activity, **detail} if isinstance(detail, dict) else activity
+        except Exception as exc:
+            print(f"Aviso: no se pudo leer el detalle de {activity_id}: {exc}", file=sys.stderr)
+            merged = activity
+        description = safe_text(merged.get("description") or merged.get("icu_athlete_notes")
+                                or merged.get("athlete_notes") or merged.get("notes"))
+        if re.search(r"\[Coach IA\]", description, re.I):
+            skipped += 1
+            continue
+        try:
+            planned = _planned_session_for_day(saved_plan, day, kind)
+            raw_streams = coach_streams.get(activity_id, {})
+            session_data = _coach_activity_payload(
+                merged, raw_streams, wellness_by_date.get(day), description
+            )
+            # Muestras de los streams originales cada 15 s: suficientes para valorar
+            # ritmo/vatios y zonas sin enviar cientos de miles de puntos a Gemini.
+            session_data["streams_brutos_muestreados_15s"] = {
+                key: sample(raw_streams.get(key) or [])
+                for key in ("time", "watts", "heartrate", "velocity_smooth", "cadence", "distance")
+                if raw_streams.get(key)
+            }
+            session_data["descripcion_original"] = description or None
+            context = {
+                "sesion_real": session_data,
+                "objetivo_planificado": planned,
+                "wellness_media_ultimos_7_dias": _wellness_7d_summary(
+                    wellness_detail, datetime.date.fromisoformat(day)
+                ),
+                "contexto": {"atleta": "Iván", "peso_kg": 73, "FTP_W": 232, "LTHR_bpm": 172,
+                             "recovery_score_desde_50": "verde/normal"}
+            }
+            coach = _generate_post_workout_comment(context)
+            block = (f"🤖 [Coach IA] (Cumplimiento: {coach['cumplimiento']}% | "
+                     f"Fatiga: {coach['fatiga']}):\n{coach['resumen']}")
+            updated_description = (description.rstrip() + "\n\n" if description.strip() else "") + block
+            api_request(f"/activity/{urllib.parse.quote(activity_id)}", "PUT",
+                        {"description": updated_description})
+            row = activity_rows_by_id.get(activity_id)
+            if row is not None:
+                # `act` es un array de columnas en el dashboard actual: se conserva
+                # íntegro su esquema y se añade el objeto completo como columna 18.
+                while len(row) <= 17:
+                    row.append(None)
+                row[17] = coach
+            notes[f"{day}|{safe_text(merged.get('name')) or 'Actividad'}"] = updated_description
+            analysed += 1
+        except Exception as exc:
+            print(f"Aviso: no se pudo generar/guardar Coach IA para {activity_id}: {exc}", file=sys.stderr)
+    print(f"Coach IA: {analysed} sesiones analizadas; {skipped} ya tenían [Coach IA].")
+
+
+def _training_volume_4_weeks(activities, today):
+    """Sesiones, duración y carga Run/Ride por semana (últimas 4 semanas)."""
+    four_weeks_ago = today - datetime.timedelta(days=27)
+    volumes = {}
+    for activity in activities:
+        day = date_of(activity)
+        if not day or day < four_weeks_ago.isoformat() or day > today.isoformat():
+            continue
+        typ = safe_text(activity.get("type"))
+        if typ not in ("Run", "TrailRun", "VirtualRun", "Ride", "VirtualRide", "GravelRide",
+                       "MountainBikeRide", "EBikeRide", "IndoorRide"):
+            continue
+        week = (datetime.date.fromisoformat(day) - datetime.timedelta(days=datetime.date.fromisoformat(day).weekday())).isoformat()
+        item = volumes.setdefault(week, {"sesiones": 0, "duracion_min": 0, "carga": 0})
+        item["sesiones"] += 1
+        item["duracion_min"] += (number(activity, "moving_time", default=0) or 0) / 60
+        item["carga"] += number(activity, "icu_training_load", "training_load", default=0) or 0
+    return {"volumen_carga_ultimas_4_semanas": volumes}
+
+
+# ============================================================================
+# EJECUCIÓN
+# ============================================================================
 
 try:
     from zoneinfo import ZoneInfo
@@ -1682,12 +2042,11 @@ except Exception:
     _local_now = datetime.datetime.now()
 now = _local_now.date()
 oldest=now-datetime.timedelta(days=56)
-oldest60=now-datetime.timedelta(days=60)
 activities=api(f"/athlete/{ATHLETE}/activities?oldest={oldest.isoformat()}&newest={now.isoformat()}")
 if not isinstance(activities,list): raise RuntimeError("La API no devolvió una lista de actividades; datos.js no se modificará.")
 activities=sorted(activities,key=lambda a: safe_text(a.get("start_date_local")),reverse=True)
-
 act_rows=[]; gym={}; gym_sessions={}; gym_meta={}; notes={}; laps={}; series={}; power_curve={}; stream_count=0
+
 coach_streams={}
 activity_rows_by_id={}
 for a in activities:
@@ -1787,48 +2146,11 @@ for activity_index, a in enumerate(activities):
             # "d" se conserva temporalmente por compatibilidad con dashboards antiguos.
             entry["d"]=entry["dist"]
         series[key]=entry
-
 wellness=api(f"/athlete/{ATHLETE}/wellness?oldest={(now-datetime.timedelta(days=365)).isoformat()}&newest={now.isoformat()}")
 if not isinstance(wellness,list) or not wellness:
     raise RuntimeError("No se pudo descargar wellness; datos.js no se modificará.")
 wellness_rows=[]
 wellness_detail=[]
-def first_value(obj, *keys):
-    """Busca alias en wellness y en sus bloques custom anidados, sin inventar valores."""
-    wanted={re.sub(r"[^a-z0-9]", "", str(k).lower()) for k in keys}
-    stack=[obj]; seen=set()
-    while stack:
-        current=stack.pop(0)
-        if isinstance(current,dict):
-            marker=id(current)
-            if marker in seen: continue
-            seen.add(marker)
-            for key,value in current.items():
-                normalized=re.sub(r"[^a-z0-9]", "", str(key).lower())
-                if normalized in wanted and value is not None and value != "": return value
-            for key,value in current.items():
-                if isinstance(value,(dict,list)) and (key in ("custom","customFields","customData","fields","icu_wellness","wellness" ) or isinstance(value,(dict,list))):
-                    stack.append(value)
-        elif isinstance(current,list):
-            for item in current:
-                if isinstance(item,dict):
-                    name=item.get("key") or item.get("name") or item.get("field") or item.get("label")
-                    if name is not None and re.sub(r"[^a-z0-9]", "", str(name).lower()) in wanted:
-                        value=item.get("value")
-                        if value is not None and value != "": return value
-                    stack.append(item)
-    return None
-
-def as_seconds(value, *hour_aliases):
-    """Normaliza duraciones; los alias explícitos en horas se convierten a segundos."""
-    if value is None: return None
-    try:
-        n=float(value)
-        if not math.isfinite(n): return None
-        if any(k in hour_aliases for k in ("hours",)): return n*3600
-        return n
-    except (TypeError,ValueError): return None
-
 for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
     if not isinstance(d,dict): continue
     day=safe_text(d.get("id"))[:10]
@@ -1891,6 +2213,7 @@ for d in sorted(wellness,key=lambda x:safe_text(x.get("id"))):
     })
     wellness_rows.append([day,rounded(number(d,"ctl")),rounded(number(d,"atl")),rounded(number(d,"restingHR"),0),rounded(hrv),sleep_h,rounded(number(d,"sleepScore")),rounded(number(d,"vo2max")),number(d,"steps"),rounded(number(d,"weight"))])
 if not wellness_rows: raise RuntimeError("Wellness no contiene días utilizables; datos.js no se modificará.")
+
 # Balance acumulado móvil: suma de (sueño real - objetivo de 8 h) en los últimos 14 días.
 by_day={row["date"]:row for row in wellness_detail}
 for row in wellness_detail:
@@ -1901,316 +2224,6 @@ for row in wellness_detail:
         if item and item.get("sleepSecs") is not None:
             balance += float(item["sleepSecs"])-8*3600; samples += 1
     row["sleepBalanceSecs"]=rounded(balance,0) if samples else None
-
-
-def _read_js_array_property(source, key):
-    """Lee una propiedad de array JSON de nivel superior en datos.js sin ejecutar JavaScript."""
-    match = re.search(r"(?m)^\s*" + re.escape(key) + r"\s*:", source)
-    if not match:
-        return []
-    i = match.end()
-    while i < len(source) and source[i].isspace():
-        i += 1
-    if i >= len(source) or source[i] != "[":
-        return []
-    depth = 0
-    in_string = False
-    quote = ""
-    escaped = False
-    for j in range(i, len(source)):
-        char = source[j]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                in_string = False
-            continue
-        if char in ('"', "'", "`"):
-            in_string = True
-            quote = char
-        elif char == "[":
-            depth += 1
-        elif char == "]":
-            depth -= 1
-            if depth == 0:
-                try:
-                    value = json.loads(source[i:j + 1])
-                    return value if isinstance(value, list) else []
-                except (ValueError, TypeError):
-                    return []
-    return []
-
-
-def _coach_comment_from_description(description):
-    match = re.search(r"(?:🤖\s*)?\[Coach IA\]\s*:\s*(.*)", description or "", re.I | re.S)
-    return safe_text(match.group(1)) if match else ""
-
-
-def _coach_time_in_zones(values, bounds, labels, include_zero=False):
-    """Cuenta segundos por zona a partir de streams muestreados a 1 Hz."""
-    totals = [0] * len(labels)
-    for raw in values or []:
-        try:
-            value = float(raw)
-            if not math.isfinite(value) or value < 0 or (value == 0 and not include_zero):
-                continue
-        except (TypeError, ValueError):
-            continue
-        index = len(bounds) - 1
-        for i, upper in enumerate(bounds):
-            if value < upper:
-                index = i
-                break
-        totals[index] += 1
-    total = sum(totals)
-    if not total:
-        return None
-    return {labels[i]: {"segundos": totals[i], "minutos": round(totals[i] / 60, 1),
-                        "porcentaje": round(100 * totals[i] / total, 1)}
-            for i in range(len(labels))}
-
-
-def _coach_activity_payload(activity, streams, wellness_row, description):
-    kind = safe_text(activity.get("type"))
-    seconds = int(number(activity, "moving_time", default=0) or 0)
-    distance = number(activity, "distance")
-    speed = number(activity, "average_speed")
-    avg_hr = number(activity, "average_heartrate")
-    max_hr = number(activity, "max_heartrate")
-    avg_watts = number(activity, "average_watts")
-    np_watts = number(activity, "icu_weighted_avg_watts", "weighted_average_watts")
-    watts = (streams or {}).get("watts") or []
-    hr_stream = (streams or {}).get("heartrate") or []
-    is_run = kind in ("Run", "TrailRun", "VirtualRun")
-    is_ride = kind in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide")
-    is_gym = kind in ("WeightTraining", "Workout")
-    hr_bounds = [125, 155, 170, 185, float("inf")]
-    hr_labels = ["Z1 (<125)", "Z2 (125-154)", "Z3 (155-169)", "Z4 (170-184)", "Z5 (>184)"]
-    # Las zonas del dashboard se expresan como porcentajes de LTHR; se respetan
-    # los cortes explícitos del perfil para la carrera.
-    hr_zones = _coach_time_in_zones(hr_stream, hr_bounds, hr_labels) if hr_stream else None
-    power_zones = None
-    if is_ride and watts:
-        power_zones = _coach_time_in_zones(
-            watts, [0.55 * 232, 0.75 * 232, 0.90 * 232, 1.00 * 232, 1.05 * 232, 1.20 * 232, float("inf")],
-            ["Z1 (<55% FTP)", "Z2 (55-74%)", "Z3 (75-89%)", "Z4 (90-99%)",
-             "Z5 (100-104%)", "Z6 (105-119%)", "Z7 (>=120%)"],
-            include_zero=True
-        )
-    exercises = parse_gym_description(description) if is_gym else {}
-    pace_min_km = round(1000 / speed / 60, 2) if is_run and speed and speed > 0 else None
-    speed_kmh = round(speed * 3.6, 2) if speed and speed > 0 else None
-    return {
-        "fecha": date_of(activity),
-        "deporte": kind,
-        "nombre": safe_text(activity.get("name")) or "Actividad",
-        "duracion_min": round(seconds / 60, 1) if seconds else None,
-        "distancia_km": round(distance / 1000, 2) if distance is not None else None,
-        "desnivel_positivo_m": rounded(number(activity, "total_elevation_gain"), 0),
-        "potencia_media_W": rounded(avg_watts, 0),
-        "potencia_normalizada_W": rounded(np_watts, 0),
-        "velocidad_media_kmh": speed_kmh,
-        "ritmo_min_km": pace_min_km,
-        "FC_media_bpm": rounded(avg_hr, 0),
-        "FC_maxima_bpm": rounded(max_hr, 0),
-        "tiempo_zonas_FC": hr_zones,
-        "tiempo_zonas_potencia": power_zones,
-        "gimnasio_ejercicios_series_pesos": exercises or None,
-        "wellness_mismo_dia": ({
-            "VFC_RMSSD_ms": wellness_row.get("hrv"),
-            "FC_reposo_bpm": wellness_row.get("restingHR"),
-            "sueno_horas": wellness_row.get("sleepHours"),
-            "calidad_sueno": wellness_row.get("sleepScore"),
-            "recovery_score": wellness_row.get("recoveryScore")
-        } if wellness_row else None)
-    }
-
-
-
-def _read_js_value_property(source, key):
-    """Lee un valor JSON de primer nivel de datos.js sin ejecutar JavaScript."""
-    match = re.search(r"(?m)^\s*" + re.escape(key) + r"\s*:", source)
-    if not match:
-        return None
-    i = match.end()
-    while i < len(source) and source[i].isspace():
-        i += 1
-    end = _js_value_end(source, i, key)
-    try:
-        return json.loads(source[i:end])
-    except (ValueError, TypeError):
-        return None
-
-
-def _planned_session_for_day(plan, day, kind):
-    if not isinstance(plan, dict):
-        return None
-    for week in plan.get("semanas", []):
-        if week.get("inicio", "") <= day <= week.get("fin", ""):
-            for session in week.get("dias", {}).get(day, []):
-                if (kind in ("Run", "TrailRun", "VirtualRun") and session.get("deporte") == "C") or (
-                    kind in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide")
-                    and session.get("deporte") == "B"
-                ):
-                    return session
-    return None
-
-
-def _wellness_7d_summary(wellness_detail, day):
-    start = day - datetime.timedelta(days=6)
-    rows = [r for r in wellness_detail if r.get("date") and
-            start.isoformat() <= r["date"] <= day.isoformat()]
-    return {
-        "desde": start.isoformat(), "hasta": day.isoformat(),
-        "VFC_RMSSD_media": mean_or_none([r.get("hrv") for r in rows]),
-        "pulso_reposo_medio_bpm": mean_or_none([r.get("restingHR") for r in rows]),
-        "sueno_medio_h": mean_or_none([r.get("sleepHours") for r in rows]),
-        "carga_media_ATL": mean_or_none([r.get("atl") for r in rows]),
-        "CTL_medio": mean_or_none([r.get("ctl") for r in rows]),
-        "dias_con_datos": len(rows),
-    }
-
-
-def _generate_post_workout_comment(context):
-    if not GEMINI_API_KEY:
-        raise RuntimeError("No está definida GEMINI_API_KEY.")
-    system_prompt = """Eres el entrenador personal de Iván. Analiza una sesión Run o Ride con criterio deportivo conservador.
-Devuelve exclusivamente JSON válido con exactamente estas claves:
-{"resumen":"2-3 párrafos breves en español","fatiga":"baja|media|alta","cumplimiento":85}
-El resumen debe valorar ejecución, ritmo/vatios respecto al objetivo planificado y recuperación. Usa los streams y tiempos en zonas; no inventes datos ausentes. Recovery Score >= 50% es verde/normal y no implica fatiga por sí solo. FTP 232 W, LTHR 172 bpm. Carrera Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici Z2 150-165 W; fondo largo 145-160 W y pulso <145 bpm."""
-    payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text":
-            "Devuelve el objeto JSON solicitado para esta sesión:\n" +
-            json.dumps(context, ensure_ascii=False, separators=(",", ":"))
-        }]}],
-        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 700}
-    }
-    request = urllib.request.Request(
-        GEMINI_URL, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY,
-                 "User-Agent": "training-dashboard-gemini/1.0"}, method="POST"
-    )
-    result = _gemini_urlopen(request)
-    candidates = result.get("candidates") or []
-    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    raw = "".join(safe_text(part.get("text")) for part in parts if isinstance(part, dict)).strip()
-    if not raw:
-        raise ValueError("Gemini devolvió una respuesta vacía.")
-    coach = json.loads(raw)
-    if not isinstance(coach, dict) or set(coach) != {"resumen", "fatiga", "cumplimiento"}:
-        raise ValueError("JSON Coach IA: claves no válidas.")
-    if not isinstance(coach["resumen"], str) or not coach["resumen"].strip():
-        raise ValueError("JSON Coach IA: resumen vacío.")
-    if coach["fatiga"] not in ("baja", "media", "alta"):
-        raise ValueError("JSON Coach IA: fatiga debe ser baja, media o alta.")
-    if isinstance(coach["cumplimiento"], bool) or not isinstance(coach["cumplimiento"], (int, float)):
-        raise ValueError("JSON Coach IA: cumplimiento debe ser numérico.")
-    if not 0 <= coach["cumplimiento"] <= 100:
-        raise ValueError("JSON Coach IA: cumplimiento fuera de 0-100.")
-    coach["cumplimiento"] = int(round(coach["cumplimiento"]))
-    coach["resumen"] = coach["resumen"].strip()
-    return coach
-
-
-def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, today, saved_plan):
-    """Analiza Run/Ride recientes sin [Coach IA]; WeightTraining queda excluido."""
-    wellness_by_date = {row.get("date"): row for row in wellness_detail if row.get("date")}
-    cutoff = (today - datetime.timedelta(days=2)).isoformat()
-    analysed = skipped = 0
-    for activity in activities:
-        day = date_of(activity)
-        if not day or day < cutoff or day > today.isoformat():
-            continue
-        kind = safe_text(activity.get("type"))
-        if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide",
-                        "EBikeRide", "IndoorRide", "Run", "TrailRun", "VirtualRun"):
-            continue
-        activity_id = activity.get("id")
-        if activity_id is None:
-            continue
-        activity_id = str(activity_id)
-        try:
-            detail = api(f"/activity/{urllib.parse.quote(activity_id)}")
-            merged = {**activity, **detail} if isinstance(detail, dict) else activity
-        except Exception as exc:
-            print(f"Aviso: no se pudo leer el detalle de {activity_id}: {exc}", file=sys.stderr)
-            merged = activity
-        description = safe_text(merged.get("description") or merged.get("icu_athlete_notes")
-                                or merged.get("athlete_notes") or merged.get("notes"))
-        if re.search(r"\[Coach IA\]", description, re.I):
-            skipped += 1
-            continue
-        try:
-            planned = _planned_session_for_day(saved_plan, day, kind)
-            raw_streams = coach_streams.get(activity_id, {})
-            session_data = _coach_activity_payload(
-                merged, raw_streams, wellness_by_date.get(day), description
-            )
-            # Muestras de los streams originales cada 15 s: suficientes para valorar
-            # ritmo/vatios y zonas sin enviar cientos de miles de puntos a Gemini.
-            session_data["streams_brutos_muestreados_15s"] = {
-                key: sample(raw_streams.get(key) or [])
-                for key in ("time", "watts", "heartrate", "velocity_smooth", "cadence", "distance")
-                if raw_streams.get(key)
-            }
-            session_data["descripcion_original"] = description or None
-            context = {
-                "sesion_real": session_data,
-                "objetivo_planificado": planned,
-                "wellness_media_ultimos_7_dias": _wellness_7d_summary(
-                    wellness_detail, datetime.date.fromisoformat(day)
-                ),
-                "contexto": {"atleta": "Iván", "peso_kg": 73, "FTP_W": 232, "LTHR_bpm": 172,
-                             "recovery_score_desde_50": "verde/normal"}
-            }
-            coach = _generate_post_workout_comment(context)
-            block = (f"🤖 [Coach IA] (Cumplimiento: {coach['cumplimiento']}% | "
-                     f"Fatiga: {coach['fatiga']}):\n{coach['resumen']}")
-            updated_description = (description.rstrip() + "\n\n" if description.strip() else "") + block
-            api_request(f"/activity/{urllib.parse.quote(activity_id)}", "PUT",
-                        {"description": updated_description})
-            row = activity_rows_by_id.get(activity_id)
-            if row is not None:
-                # `act` es un array de columnas en el dashboard actual: se conserva
-                # íntegro su esquema y se añade el objeto completo como columna 18.
-                while len(row) <= 17:
-                    row.append(None)
-                row[17] = coach
-            notes[f"{day}|{safe_text(merged.get('name')) or 'Actividad'}"] = updated_description
-            analysed += 1
-        except Exception as exc:
-            print(f"Aviso: no se pudo generar/guardar Coach IA para {activity_id}: {exc}", file=sys.stderr)
-    print(f"Coach IA: {analysed} sesiones analizadas; {skipped} ya tenían [Coach IA].")
-
-
-def _weekly_plan_context_from_saved_data(activities, act_rows, today):
-    """Contexto de carga de 4 semanas y comentarios Coach IA de la semana."""
-    four_weeks_ago = today - datetime.timedelta(days=27)
-    volumes = {}
-    for activity in activities:
-        day = date_of(activity)
-        if not day or day < four_weeks_ago.isoformat() or day > today.isoformat():
-            continue
-        typ = safe_text(activity.get("type"))
-        if typ not in ("Run", "TrailRun", "VirtualRun", "Ride", "VirtualRide", "GravelRide",
-                       "MountainBikeRide", "EBikeRide", "IndoorRide"):
-            continue
-        week = (datetime.date.fromisoformat(day) - datetime.timedelta(days=datetime.date.fromisoformat(day).weekday())).isoformat()
-        item = volumes.setdefault(week, {"sesiones": 0, "duracion_min": 0, "carga": 0})
-        item["sesiones"] += 1
-        item["duracion_min"] += (number(activity, "moving_time", default=0) or 0) / 60
-        item["carga"] += number(activity, "icu_training_load", "training_load", default=0) or 0
-    return {"volumen_carga_ultimas_4_semanas": volumes,
-            "resumenes_coach_ia_ultimos_7_dias": [
-                {"fecha": row[0], "tipo": row[1], "nombre": row[2], "coachIA": row[17]}
-                for row in act_rows if isinstance(row, list) and len(row) > 17 and
-                row[17] and row[0] >= (today - datetime.timedelta(days=today.weekday())).isoformat()
-            ]}
-
 
 # --- MODO DE EJECUCIÓN ---
 _FORCE_PLAN = ("--plan" in sys.argv[1:] or
@@ -2235,12 +2248,10 @@ _saved_plan_loaded = isinstance(_saved_plan, dict)
 if not isinstance(_saved_plan, dict):
     _saved_plan = build_weekly_plan([], now)
 
-
 # El modo normal solo consume el plan guardado; no lo regenera ni toca eventos [AutoPlan].
 if PLAN_MODE:
     plan_semanal = build_weekly_plan(wellness_rows, now)
-    plan_context = _weekly_plan_context_from_saved_data(activities, act_rows, now)
-    plan_context.update(_recent_coach_context(activities, wellness_detail, now))
+    plan_context = _training_volume_4_weeks(activities, now)
     plan_semanal = generate_gemini_coach_plan(
         activities, wellness_detail, now, plan_semanal, extra_context=plan_context, act_rows=act_rows
     )
@@ -2251,24 +2262,20 @@ if PLAN_MODE:
 else:
     plan_semanal = _saved_plan
     calendar_sync = {"created": 0, "updated": 0, "deleted": 0, "modo": "sincronización omitida"}
-
 plan_catalog, plan_links = build_training_links(activities, act_rows, plan_semanal, oldest, now)
+
 # Reservamos las columnas 16/17 para ID y objeto Coach IA, tras la columna planRealizado (14).
 for _activity_id, _row in activity_rows_by_id.items():
     while len(_row) <= 16:
         _row.append(None)
     _row[16] = _activity_id
-
-generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
+generate_post_workout_comments(activities, activity_rows_by_id,
                                coach_streams, wellness_detail, now, plan_semanal)
-
 source=DATA_FILE.read_text(encoding="utf-8")
+
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
 for key,value in (("act",act_rows),("planes",plan_catalog),("planRealizado",plan_links),("gym",gym),("gymSessions",gym_sessions),("gymMeta",gym_meta),("notas",notes),("bienestar",wellness_rows),("bienestarDetallado",wellness_detail),("vueltas",laps),("series",series),("curva42",power_curve)):
-    if re.search(r"(?m)^\s*"+re.escape(key)+r"\s*:", source):
-        source=js_replace_property(source,key,value)
-    else:
-        source=js_upsert_property(source,key,value)
+    source=js_upsert_property(source,key,value)
 if PLAN_MODE:
     source=js_upsert_property(source,"planSemanal",plan_semanal)
     source=js_upsert_property(source,"analisisDiario",plan_semanal.get("analisis_diario",""))
