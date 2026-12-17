@@ -538,24 +538,82 @@ def _gemini_urlopen(request, timeout=90, attempts=4):
         time.sleep(4)
 
 
-def _gemini_request(system_prompt, context):
+# ============================================================================
+# PLAN SEMANAL EN DOS PASOS
+#   Paso 1: Gemini devuelve pasos estructurados (JSON), nunca texto libre.
+#   Paso 2: un traductor puro en Python convierte esos pasos en la sintaxis
+#           oficial del Workout Builder de intervals.icu (cajas de colores).
+# ============================================================================
+
+PLAN_FASES = ("Warmup", "Main", "Cooldown")
+PLAN_FASE_ORDEN = {"Warmup": 0, "Main": 1, "Cooldown": 2}
+PLAN_FASE_ALIAS = {
+    "warmup": "Warmup", "warm-up": "Warmup", "warm up": "Warmup", "calentamiento": "Warmup",
+    "main": "Main", "main set": "Main", "mainset": "Main", "principal": "Main",
+    "cooldown": "Cooldown", "cool-down": "Cooldown", "cool down": "Cooldown",
+    "vuelta a la calma": "Cooldown",
+}
+PLAN_SECCION_TITULO = {"Warmup": "Warmup", "Main": "Main Set", "Cooldown": "Cooldown"}
+PLAN_FTP_W = 232
+PLAN_DOMINGO_PCT_MIN, PLAN_DOMINGO_PCT_MAX = 63, 69   # 145-160 W con FTP 232 W
+PLAN_RUN_DURO_PCT_LTHR = 90                           # >= Z3 (155 bpm / 172 bpm)
+PLAN_RIDE_DURO_PCT_FTP = 71                           # > 165 W (límite alto de Z2)
+
+PLAN_RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "analisis_diario": {"type": "STRING"},
+        "dias": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "fecha": {"type": "STRING"},
+                    "deporte": {"type": "STRING", "enum": ["Run", "Ride"]},
+                    "titulo": {"type": "STRING"},
+                    "descripcion_breve": {"type": "STRING"},
+                    "bloques": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "fase": {"type": "STRING", "enum": list(PLAN_FASES)},
+                                "repeticiones": {"type": "INTEGER"},
+                                "trabajo_min": {"type": "INTEGER"},
+                                "trabajo_seg": {"type": "INTEGER"},
+                                "intensidad_pct": {"type": "INTEGER"},
+                                "descanso_min": {"type": "INTEGER"},
+                                "descanso_seg": {"type": "INTEGER"},
+                                "descanso_pct": {"type": "INTEGER"},
+                            },
+                            "required": ["fase", "repeticiones", "trabajo_min", "trabajo_seg",
+                                         "intensidad_pct", "descanso_min", "descanso_seg",
+                                         "descanso_pct"],
+                        },
+                    },
+                },
+                "required": ["fecha", "deporte", "titulo", "descripcion_breve", "bloques"],
+            },
+        },
+    },
+    "required": ["analisis_diario", "dias"],
+}
+
+
+def _gemini_request(system_prompt, user_text, response_schema=None, max_tokens=8192):
+    """Llama a Gemini forzando JSON (responseMimeType) y, si se indica, un responseSchema."""
     if not GEMINI_API_KEY:
         raise RuntimeError("No está definida GEMINI_API_KEY.")
+    generation_config = {
+        "responseMimeType": "application/json",
+        "maxOutputTokens": max_tokens,
+    }
+    if response_schema:
+        generation_config["responseSchema"] = response_schema
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{
-            "role": "user",
-            "parts": [{"text": (
-                "Analiza los siguientes datos reales de intervals.icu y genera el JSON solicitado. "
-                "No inventes métricas que falten. La semana a planificar es lunes-domingo de la fecha actual. "
-                "Si hoy ya ha pasado un día de entrenamiento, no generes ese entrenamiento retrospectivamente.\n\n"
-                + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
-            )}]
-        }],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 7000,
-        },
+        "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+        "generationConfig": generation_config,
     }
     request = urllib.request.Request(
         GEMINI_URL,
@@ -584,105 +642,322 @@ def _gemini_request(system_prompt, context):
             raise
         return json.loads(text_response[start:end + 1])
 
-def _validate_gemini_plan(result, today, context):
+
+# ---------------------------------------------------------------------------
+# Paso 2 · Traductor puro JSON -> sintaxis del Workout Builder de intervals.icu
+# ---------------------------------------------------------------------------
+
+def _plan_fase(value):
+    fase = PLAN_FASE_ALIAS.get(safe_text(value).lower())
+    if fase is None:
+        raise ValueError(f"Fase de bloque no válida: {value!r}.")
+    return fase
+
+
+def _plan_pct_text(value):
+    value = float(value)
+    return str(int(value)) if value == int(value) else f"{value:g}"
+
+
+def _plan_time_text(minutes, seconds):
+    """Si hay segundos usa segundos totales ('90s'); si no, minutos ('10m')."""
+    minutes, seconds = int(minutes or 0), int(seconds or 0)
+    return f"{minutes * 60 + seconds}s" if seconds > 0 else f"{minutes}m"
+
+
+def intervals_workout_text(sesion):
+    """Función pura: sesión JSON de Gemini -> texto `description` de intervals.icu.
+
+    Ride  -> '- 10m 65%'       (porcentaje de FTP)
+    Run   -> '- 10m 65% LTHR'  (porcentaje de pulso umbral)
+    Cada paso empieza por '- '. Con repeticiones > 1 se escribe una línea '4x'
+    seguida del intervalo de trabajo y del de descanso. Ejemplo (Run):
+
+        Warmup
+        - 10m 65% LTHR
+
+        Main Set
+        4x
+        - 4m 98% LTHR
+        - 2m 65% LTHR
+
+        Cooldown
+        - 10m 60% LTHR
+    """
+    sport = sesion.get("deporte")
+    if sport not in ("Run", "Ride"):
+        raise ValueError(f"Deporte no admitido: {sport!r}.")
+    suffix = " LTHR" if sport == "Run" else ""
+    raw_blocks = sesion.get("bloques")
+    if not isinstance(raw_blocks, list) or not raw_blocks:
+        raise ValueError("La sesión no tiene bloques.")
+
+    def step(minutes, seconds, pct):
+        return f"- {_plan_time_text(minutes, seconds)} {_plan_pct_text(pct)}%{suffix}"
+
+    ordered = sorted(raw_blocks, key=lambda b: PLAN_FASE_ORDEN[_plan_fase(b.get("fase"))])
+    sections = []
+    for block in ordered:
+        fase = _plan_fase(block.get("fase"))
+        reps = max(1, int(block.get("repeticiones") or 1))
+        steps = [step(block.get("trabajo_min"), block.get("trabajo_seg"), block.get("intensidad_pct"))]
+        if reps > 1 and (int(block.get("descanso_min") or 0) * 60 + int(block.get("descanso_seg") or 0)) > 0:
+            steps.append(step(block.get("descanso_min"), block.get("descanso_seg"),
+                              block.get("descanso_pct")))
+        previous = sections[-1] if sections else None
+        # Los bloques simples contiguos de la misma fase comparten encabezado;
+        # un bloque con repeticiones siempre abre su propia sección.
+        if reps == 1 and previous and previous["fase"] == fase and previous["reps"] == 1:
+            previous["steps"].extend(steps)
+        else:
+            sections.append({"fase": fase, "reps": reps, "steps": steps})
+
+    lines = []
+    for section in sections:
+        lines.append(PLAN_SECCION_TITULO[section["fase"]])
+        if section["reps"] > 1:
+            lines.append(f"{section['reps']}x")
+        lines.extend(section["steps"])
+        lines.append("")
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _plan_session_metrics(sesion):
+    """Duración total (s) y carga estimada (TSS aproximado a partir de IF = % / 100)."""
+    total_seconds, load = 0, 0.0
+    for block in sesion["bloques"]:
+        reps = max(1, int(block.get("repeticiones") or 1))
+        work = int(block.get("trabajo_min") or 0) * 60 + int(block.get("trabajo_seg") or 0)
+        rest = (int(block.get("descanso_min") or 0) * 60 + int(block.get("descanso_seg") or 0)) if reps > 1 else 0
+        total_seconds += reps * (work + rest)
+        load += reps * (work / 3600) * (float(block.get("intensidad_pct") or 0) / 100) ** 2 * 100
+        if rest:
+            load += reps * (rest / 3600) * (float(block.get("descanso_pct") or 0) / 100) ** 2 * 100
+    return total_seconds, int(round(load))
+
+
+def _plan_duration_label(seconds):
+    return f"{seconds // 60} min" if seconds % 60 == 0 else f"{seconds} s"
+
+
+def _plan_intensity_label(sesion):
+    unit = "LTHR" if sesion["deporte"] == "Run" else "FTP"
+    parts = []
+    for block in sesion["bloques"]:
+        if block["fase"] != "Main":
+            continue
+        work = _plan_duration_label(block["trabajo_min"] * 60 + block["trabajo_seg"])
+        reps = block["repeticiones"]
+        if reps > 1:
+            text = f"{reps} × {work} al {block['intensidad_pct']} % {unit}"
+            rest = block["descanso_min"] * 60 + block["descanso_seg"]
+            if rest:
+                text += f", recuperación {_plan_duration_label(rest)} al {block['descanso_pct']} %"
+        else:
+            text = f"{work} al {block['intensidad_pct']} % {unit}"
+        parts.append(text)
+    return " + ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Validación estricta de la respuesta de Gemini
+# ---------------------------------------------------------------------------
+
+def _plan_int(value, label, low, high, default=None):
+    if value is None and default is not None:
+        value = default
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{label} debe ser numérico.")
+    val = float(value)
+    if not low <= val <= high:
+        raise ValueError(f"{label} fuera de rango ({low}-{high}): {value}.")
+    return int(round(val))
+
+
+def _normalize_plan_blocks(sport, weekday, raw_blocks, label):
+    if not isinstance(raw_blocks, list) or not raw_blocks:
+        raise ValueError(f"{label}: faltan bloques.")
+    low_pct, high_pct = (50, 115) if sport == "Run" else (35, 130)
+    easy_cap = 80 if sport == "Run" else 72      # calentamiento / vuelta a la calma
+    rest_cap = 80 if sport == "Run" else 70      # descanso entre repeticiones
+    blocks = []
+    for n, raw in enumerate(raw_blocks, 1):
+        tag = f"{label} bloque {n}"
+        if not isinstance(raw, dict):
+            raise ValueError(f"{tag} no es un objeto.")
+        fase = _plan_fase(raw.get("fase"))
+        reps = _plan_int(raw.get("repeticiones"), f"{tag}: repeticiones", 1, 15, default=1)
+        work_min = _plan_int(raw.get("trabajo_min"), f"{tag}: trabajo_min", 0, 300, default=0)
+        work_sec = _plan_int(raw.get("trabajo_seg"), f"{tag}: trabajo_seg", 0, 3599, default=0)
+        pct = _plan_int(raw.get("intensidad_pct"), f"{tag}: intensidad_pct", low_pct, high_pct)
+        rest_min = _plan_int(raw.get("descanso_min"), f"{tag}: descanso_min", 0, 60, default=0)
+        rest_sec = _plan_int(raw.get("descanso_seg"), f"{tag}: descanso_seg", 0, 3599, default=0)
+        if work_min * 60 + work_sec < 10:
+            raise ValueError(f"{tag}: el trabajo debe durar al menos 10 s.")
+        if fase != "Main":
+            if reps != 1:
+                raise ValueError(f"{tag}: Warmup y Cooldown no admiten repeticiones.")
+            if pct > easy_cap:
+                raise ValueError(f"{tag}: {fase} demasiado intenso ({pct} %, máximo {easy_cap} %).")
+        rest_pct = 0
+        if reps > 1 and rest_min * 60 + rest_sec > 0:
+            rest_pct = _plan_int(raw.get("descanso_pct"), f"{tag}: descanso_pct", low_pct, rest_cap)
+        else:
+            rest_min = rest_sec = 0
+        blocks.append({
+            "fase": fase, "repeticiones": reps,
+            "trabajo_min": work_min, "trabajo_seg": work_sec, "intensidad_pct": pct,
+            "descanso_min": rest_min, "descanso_seg": rest_sec, "descanso_pct": rest_pct,
+        })
+    blocks.sort(key=lambda b: PLAN_FASE_ORDEN[b["fase"]])   # orden estable Warmup -> Main -> Cooldown
+    missing = [fase for fase in PLAN_FASES if not any(b["fase"] == fase for b in blocks)]
+    if missing:
+        raise ValueError(f"{label}: faltan bloques de {', '.join(missing)}.")
+    if sport == "Ride" and weekday == 6:
+        for block in blocks:
+            if block["fase"] != "Main":
+                continue
+            if block["repeticiones"] != 1:
+                raise ValueError(f"{label}: la tirada larga del domingo no admite intervalos.")
+            # Regla fija no delegada al modelo: Z2 estricta 145-160 W.
+            block["intensidad_pct"] = min(PLAN_DOMINGO_PCT_MAX, max(PLAN_DOMINGO_PCT_MIN, block["intensidad_pct"]))
+    return blocks
+
+
+def _plan_is_hard(sport, blocks):
+    for block in blocks:
+        if block["fase"] != "Main":
+            continue
+        if sport == "Run" and block["intensidad_pct"] >= PLAN_RUN_DURO_PCT_LTHR:
+            return True
+        if sport == "Ride" and block["intensidad_pct"] > PLAN_RIDE_DURO_PCT_FTP:
+            return True
+    return False
+
+
+def _validate_gemini_plan(result, target_monday, context):
     if not isinstance(result, dict):
         raise ValueError("La respuesta Gemini no es un objeto JSON.")
+    days = result.get("dias")
+    if not isinstance(days, list) or not days:
+        raise ValueError("Falta el array 'dias'.")
     analysis = safe_text(result.get("analisis_diario"))
-    sessions = result.get("plan_semanal")
-    if not analysis or not isinstance(sessions, list):
-        raise ValueError("Faltan analisis_diario o plan_semanal.")
-    monday = today - datetime.timedelta(days=today.weekday())
-    sunday = monday + datetime.timedelta(days=6)
-    resting_alert = context["alerta_pulso_reposo_mayor_52_dos_mananas_consecutivas"]
-    normalized = []
-    hard_days = set()
+    sunday = target_monday + datetime.timedelta(days=6)
+    resting_alert = bool(context.get("alerta_pulso_reposo_mayor_52_dos_mananas_consecutivas"))
     allowed_weekdays = {"Run": {1, 3}, "Ride": {4, 5, 6}}
-    hard_pattern = re.compile(
-        r"\b(series?|intervalos?|tempo|umbral|FTP|VO2|max(?:imo)?|Z4|Z5|calidad)\b",
-        re.I
-    )
-    for index, item in enumerate(sessions):
+    normalized, seen, hard_days = [], set(), set()
+    for index, item in enumerate(days, 1):
         if not isinstance(item, dict):
-            raise ValueError(f"Entrenamiento {index + 1} no es un objeto.")
+            raise ValueError(f"Sesión {index} no es un objeto.")
         day = datetime.date.fromisoformat(safe_text(item.get("fecha")))
         sport = safe_text(item.get("deporte"))
-        title = safe_text(item.get("titulo"))
-        description = safe_text(item.get("descripcion"))
-        load = item.get("carga_estimada")
-        if day < today or day < monday or day > sunday:
-            raise ValueError(f"Fecha fuera de la semana futura: {day}.")
+        label = f"Sesión {index} ({sport} {day})"
+        if not target_monday <= day <= sunday:
+            raise ValueError(f"{label}: fecha fuera de la semana objetivo {target_monday}–{sunday}.")
         if sport not in ("Run", "Ride") or day.weekday() not in allowed_weekdays[sport]:
-            raise ValueError(f"Deporte/día no permitido: {sport} {day}.")
-        if not title or not description or not re.search(r"(?m)^\s*-\s*\d+(?:[.,]\d+)?m\b", description):
-            raise ValueError(f"Falta título o estructura de bloques en {day}.")
-        if not isinstance(load, (int, float)) or not math.isfinite(float(load)) or float(load) < 0:
-            raise ValueError(f"carga_estimada no válida en {day}.")
-        steps = [line.strip() for line in description.splitlines() if line.strip().startswith("-")]
-        if not steps:
-            raise ValueError(f"El entrenamiento {day} no contiene pasos.")
-        if sport == "Run":
-            if any("HR" not in step or "bpm" not in step for step in steps):
-                raise ValueError(f"Carrera {day}: todos los bloques deben prescribir pulso y bpm.")
-            if re.search(r"Z2\s+HR\s*\((?!125-154\s+bpm)", description):
-                raise ValueError(f"Carrera {day}: rango Z2 debe ser 125-154 bpm.")
-            if "Z3 HR" in description and "155-169 bpm" not in description:
-                raise ValueError(f"Carrera {day}: rango Z3 debe ser 155-169 bpm.")
-            if "Z4 HR" in description and "170-184 bpm" not in description:
-                raise ValueError(f"Carrera {day}: rango Z4 debe ser 170-184 bpm.")
-        else:
-            if any("W" not in step for step in steps):
-                raise ValueError(f"Ciclismo {day}: todos los bloques deben incluir rangos de vatios.")
-        is_hard = bool(hard_pattern.search(title + "\n" + description))
-        for step in steps:
-            if sport == "Run" and re.search(r"\bZ[3-5]\b", step, re.I):
-                is_hard = True
-            if sport == "Ride":
-                watt_range = re.search(r"(\d+(?:[.,]\d+)?)\s*-\s*(\d+(?:[.,]\d+)?)\s*W", step, re.I)
-                if watt_range and float(watt_range.group(2).replace(",", ".")) > 165:
-                    is_hard = True
-        if is_hard:
+            raise ValueError(f"{label}: deporte/día no permitido (Run solo martes y jueves; Ride solo viernes, sábado y domingo).")
+        if (day, sport) in seen:
+            raise ValueError(f"{label}: sesión duplicada.")
+        seen.add((day, sport))
+        title = safe_text(item.get("titulo"))[:80]
+        brief = safe_text(item.get("descripcion_breve"))
+        if not title or not brief:
+            raise ValueError(f"{label}: faltan titulo o descripcion_breve.")
+        blocks = _normalize_plan_blocks(sport, day.weekday(), item.get("bloques"), label)
+        seconds, _load = _plan_session_metrics({"bloques": blocks})
+        low_s, high_s = (20 * 60, 120 * 60) if sport == "Run" else (30 * 60, 300 * 60)
+        if not low_s <= seconds <= high_s:
+            raise ValueError(f"{label}: duración total {seconds // 60} min fuera de {low_s // 60}-{high_s // 60} min.")
+        hard = _plan_is_hard(sport, blocks)
+        if sport == "Run" and day.weekday() == 3 and hard:
+            raise ValueError(f"{label}: el jueves es rodaje aeróbico (Main por debajo del {PLAN_RUN_DURO_PCT_LTHR} % LTHR).")
+        if hard:
             hard_days.add(day)
-        normalized.append({
-            "deporte": sport, "fecha": day.isoformat(), "titulo": title,
-            "carga_estimada": round(float(load), 1), "descripcion": description,
-        })
+        if sport == "Ride" and day.weekday() == 6:
+            # Notas fijas de la tirada larga; se añaden de forma determinista si faltan.
+            for needle, text in (("145-160 W", "Z2 145-160 W"), ("<145 bpm", "pulso techo <145 bpm"),
+                                 ("60 g CH/h", "60 g CH/h")):
+                if needle not in brief:
+                    brief = brief.rstrip(" .") + f". {text}."
+        normalized.append({"fecha": day.isoformat(), "deporte": sport, "titulo": title,
+                           "descripcion_breve": brief, "bloques": blocks})
     if len(hard_days) > 2:
-        raise ValueError("Gemini ha programado más de dos días duros.")
+        raise ValueError("Hay más de dos días duros/calidad en la semana.")
     if resting_alert and hard_days:
-        raise ValueError("Pulso en reposo >52 dos mañanas seguidas: se prohíbe toda calidad.")
-    # La tirada larga del domingo tiene reglas fijas que no se delegan al modelo.
-    for item in normalized:
-        if item["deporte"] == "Ride" and datetime.date.fromisoformat(item["fecha"]).weekday() == 6:
-            desc = item["descripcion"]
-            if "145-160 W" not in desc or "<145 bpm" not in desc or "60 g CH/h" not in desc:
-                raise ValueError("La tirada larga del domingo debe incluir 145-160 W, <145 bpm y 60 g CH/h.")
+        raise ValueError("Pulso en reposo >52 bpm dos mañanas seguidas: se prohíbe toda calidad.")
+    required = [(1, "Run", "martes"), (3, "Run", "jueves"), (6, "Ride", "domingo")]
+    for weekday, sport, name in required:
+        if not any(s["deporte"] == sport and datetime.date.fromisoformat(s["fecha"]).weekday() == weekday
+                   for s in normalized):
+            raise ValueError(f"Falta la sesión de {sport} del {name}.")
+    if not any(s["deporte"] == "Ride" and datetime.date.fromisoformat(s["fecha"]).weekday() in (4, 5)
+               for s in normalized):
+        raise ValueError("Falta al menos una sesión de Ride el viernes o el sábado.")
+    normalized.sort(key=lambda s: (s["fecha"], s["deporte"]))
     return analysis, normalized
 
-def _apply_gemini_to_week(fallback_plan, analysis, sessions, today):
-    """Convierte la salida pública Run/Ride al formato interno conservando la semana provisional."""
-    monday = today - datetime.timedelta(days=today.weekday())
-    first_week = next((w for w in fallback_plan.get("semanas", []) if w.get("inicio") == monday.isoformat()), None)
-    if first_week is None:
-        raise ValueError("No existe la semana actual en el plan de respaldo.")
+
+def _plan_target_monday(today):
+    """Lunes de la semana siguiente (el domingo por la noche es mañana)."""
+    return today - datetime.timedelta(days=today.weekday()) + datetime.timedelta(days=7)
+
+
+def _season_phase(day):
+    d = day.isoformat()
+    if d <= "2026-12-20":
+        return "Base"
+    if d <= "2026-12-27":
+        return "Descarga"
+    if d >= "2027-02-22":
+        return "Tapering"
+    if "2027-02-08" <= d <= "2027-02-14":
+        return "Construcción (test específico gravel 60-70 km el sábado 2027-02-13)"
+    return "Construcción"
+
+
+def _coach_tags_last_7_days(act_rows, today):
+    """Etiquetas Coach IA (fatiga, cumplimiento) de los últimos 7 días."""
+    start, end = (today - datetime.timedelta(days=6)).isoformat(), today.isoformat()
+    tags = []
+    for row in act_rows or []:
+        if not (isinstance(row, list) and len(row) > 17 and isinstance(row[17], dict)):
+            continue
+        if not (start <= safe_text(row[0]) <= end):
+            continue
+        coach = row[17]
+        tags.append({"fecha": row[0], "tipo": row[1], "nombre": row[2],
+                     "fatiga": coach.get("fatiga"), "cumplimiento": coach.get("cumplimiento"),
+                     "resumen": safe_text(coach.get("resumen"))[:350]})
+    return tags
+
+
+def _apply_gemini_to_week(fallback_plan, analysis, sessions, target_monday):
+    """Escribe en la semana objetivo las sesiones con el formato exacto que espera planSemanal."""
+    week = next((w for w in fallback_plan.get("semanas", []) if w.get("inicio") == target_monday.isoformat()), None)
+    if week is None:
+        raise ValueError("No existe la semana objetivo en el plan base.")
     days = {}
-    for idx, item in enumerate(sessions):
-        day = item["fecha"]
-        sport_code = "C" if item["deporte"] == "Run" else "B"
-        key = f"gemini-{item['deporte'].lower()}-{day}-{idx + 1}"
-        blocks, seconds, _estimated = parse_workout_structure(item["descripcion"])
-        duration = f"{round(seconds / 60)} min" if seconds else ""
-        days.setdefault(day, []).append({
-            "deporte": sport_code,
-            "clave": key,
-            "titulo": item["titulo"],
-            "duracion": duration,
-            "descripcion": item["descripcion"],
-            "carga_estimada": item["carga_estimada"],
-            "descripcion_editor": item["descripcion"],
+    for session in sessions:
+        text = intervals_workout_text(session)
+        parsed_blocks, _parsed_seconds, _parsed_load = parse_workout_structure(text)
+        seconds, load = _plan_session_metrics(session)
+        days.setdefault(session["fecha"], []).append({
+            "deporte": "C" if session["deporte"] == "Run" else "B",
+            "clave": f"gemini-{session['deporte'].lower()}",
+            "titulo": session["titulo"],
+            "duracion": f"{round(seconds / 60)} min",
+            "intensidad": _plan_intensity_label(session),
+            "descripcion": session["descripcion_breve"],
+            "carga_estimada": load,
+            "descripcion_editor": text,
+            "bloques": parsed_blocks,
+            "estructura": session["bloques"],
         })
-    first_week["dias"] = days
-    first_week["origen"] = "Gemini API · gemini-3.8-flash"
-    first_week["analisis_diario"] = analysis
+    week["dias"] = days
+    week["origen"] = "Gemini API · gemini-3.8-flash"
+    week["analisis_diario"] = analysis
+    week["provisional"] = False
+    week["motivo"] = re.sub(r"\s*La semana siguiente es provisional[^.]*\.", "", safe_text(week.get("motivo"))).strip()
     fallback_plan["analisis_diario"] = analysis
     fallback_plan["origen_planificacion"] = "Gemini API · gemini-3.8-flash"
     return fallback_plan
@@ -723,8 +998,83 @@ def _fallback_daily_analysis(wellness_detail, today, reason):
         "Mantén los días suaves realmente suaves y no añadas intensidad ni volumen por iniciativa propia."
     )
 
-def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan, extra_context=None):
-    """Gemini como motor principal; devuelve el respaldo matemático intacto ante cualquier fallo."""
+def _plan_system_prompt():
+    return (
+        "Eres el entrenador personal de Iván. Actúa con criterio deportivo conservador, basa tus "
+        "decisiones exclusivamente en los datos recibidos y prioriza la continuidad y la recuperación. "
+        "No inventes datos, no prescribas gimnasio y no conviertas los días suaves en moderados.\n\n"
+        + TRAINER_PROFILE
+        + "\nTAREA: diseña las sesiones de la SEMANA OBJETIVO indicada en 'semana_objetivo' (usa exactamente "
+        "esas fechas). Apóyate en las etiquetas del Coach IA de los últimos 7 días (fatiga, cumplimiento), "
+        "en el wellness de 14 días y en el volumen/carga de las últimas 4 semanas para dimensionar "
+        "volumen e intensidad (progresión prudente, como máximo +10 % de volumen semanal).\n\n"
+        "FORMATO DE SALIDA (JSON estricto, sin Markdown ni comentarios, solo estas claves):\n"
+        "{\"analisis_diario\":\"texto en español\",\"dias\":[{\"fecha\":\"YYYY-MM-DD\","
+        "\"deporte\":\"Run | Ride\",\"titulo\":\"Nombre corto de la sesión\","
+        "\"descripcion_breve\":\"Objetivo técnico de la sesión\",\"bloques\":[{\"fase\":\"Warmup | Main | Cooldown\","
+        "\"repeticiones\":1,\"trabajo_min\":10,\"trabajo_seg\":0,\"intensidad_pct\":65,"
+        "\"descanso_min\":0,\"descanso_seg\":0,\"descanso_pct\":55}]}]}\n"
+        "NO devuelvas texto libre de entrenamiento: toda la estructura va en 'bloques' con números enteros.\n\n"
+        "REGLAS DE LOS BLOQUES:\n"
+        "- Cada sesión tiene, en este orden, al menos un bloque Warmup, uno Main y uno Cooldown.\n"
+        "- 'repeticiones' > 1 solo en bloques Main. En ese caso trabajo_* es el intervalo de trabajo y "
+        "descanso_* / descanso_pct la recuperación entre repeticiones. Con repeticiones = 1 pon descanso_min = 0, "
+        "descanso_seg = 0 y descanso_pct = 0.\n"
+        "- trabajo_min son minutos enteros y trabajo_seg segundos sueltos (0-59). Para 30 s: trabajo_min = 0, "
+        "trabajo_seg = 30. Para 1 min 30 s: trabajo_min = 1, trabajo_seg = 30.\n"
+        "- Run: intensidad_pct y descanso_pct son porcentaje del pulso umbral LTHR = 172 bpm. Equivalencias: "
+        "Z1 <73 %, Z2 73-89 % (rodaje aeróbico ~78-84 %), Z3 90-98 %, Z4 99-107 %, Z5 >107 %. "
+        "Warmup/Cooldown entre 60 y 70 %.\n"
+        "- Ride: intensidad_pct y descanso_pct son porcentaje del FTP = 232 W. Equivalencias: Z1 <55 %, "
+        "Z2 65-71 % (150-165 W), tempo 76-87 %, sweet spot 88-94 %, umbral 95-105 %. "
+        "Warmup/Cooldown entre 50 y 65 %; descansos entre repeticiones 50-60 %.\n\n"
+        "REGLAS DE LA SEMANA:\n"
+        "- Solo estas sesiones, una por día como máximo: martes Run (calidad variada: series, cambios de ritmo "
+        "o tempo, no solo Z2), jueves Run (rodaje aeróbico continuo, Main por debajo del 90 % LTHR), "
+        "viernes y/o sábado Ride (calidad o gravel técnico según fatiga; al menos una de las dos) y domingo Ride "
+        "(tirada larga estricta en Z2).\n"
+        "- Domingo: un único bloque Main con repeticiones = 1 y intensidad_pct entre 63 y 69 (145-160 W). "
+        "En descripcion_breve incluye literalmente 'pulso techo <145 bpm' y '60 g CH/h'.\n"
+        "- Se considera día duro un Run con Main >= 90 % LTHR o un Ride con Main > 71 % FTP. "
+        "Máximo dos días duros en toda la semana y no encadenes sesiones exigentes si los datos aconsejan prudencia.\n"
+        "- Si semana_objetivo.fase es Descarga o tipo_semana_sugerido es descarga: ningún día duro y "
+        "reduce el volumen un 35-45 % respecto a las últimas semanas.\n"
+        "- Si el pulso en reposo ha superado 52 bpm dos mañanas consecutivas: elimina toda calidad "
+        "(ningún día duro).\n"
+        "- Recovery Score >= 50 % es recuperación válida (verde): permite entrenar con normalidad. Solo "
+        "adapta la carga cuando el Recovery Score sea inferior al 50 % o el pulso en reposo supere 52 bpm "
+        "dos mañanas consecutivas. No interpretes un Recovery Score del 50 % como fatiga.\n"
+        "- Duraciones totales: Run entre 20 y 120 min; Ride entre 30 y 300 min.\n"
+        "- descripcion_breve: 1-2 frases en español con el objetivo técnico de la sesión.\n"
+        "- analisis_diario: cruza sueño, VFC, pulso en reposo, CTL/ATL/Form, las etiquetas del Coach IA y la "
+        "carga de las actividades recientes; señala limitaciones por datos ausentes; recuerda controlar "
+        "vatios/ritmo. Termina con una recomendación inequívoca: Apretar, Adaptar o Descansar.\n"
+    )
+
+
+def _plan_user_text(context, previous_error=None):
+    text = (
+        "Analiza los siguientes datos reales de intervals.icu y genera el JSON solicitado para la semana "
+        "objetivo. No inventes métricas que falten.\n\n"
+        + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+    )
+    if previous_error:
+        text += (
+            "\n\nEl intento anterior fue RECHAZADO por este motivo: " + previous_error +
+            "\nCorrígelo y devuelve el JSON completo de nuevo, respetando todas las reglas."
+        )
+    return text
+
+
+def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan,
+                               extra_context=None, act_rows=None):
+    """Paso 1: Gemini devuelve bloques estructurados para la SEMANA SIGUIENTE.
+
+    La respuesta se valida de forma estricta; ante un JSON inválido se reintenta una vez
+    indicando el motivo y, si vuelve a fallar, se devuelve el plan matemático de respaldo.
+    """
+    target_monday = _plan_target_monday(today)
+    week = next((w for w in fallback_plan.get("semanas", []) if w.get("inicio") == target_monday.isoformat()), None)
     if not GEMINI_API_KEY:
         print("Aviso: GEMINI_API_KEY no configurada; se utiliza el plan matemático.", file=sys.stderr)
         fallback_plan["origen_planificacion"] = "Respaldo matemático (GEMINI_API_KEY ausente)"
@@ -732,124 +1082,89 @@ def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan
             wellness_detail, today, "GEMINI_API_KEY ausente"
         )
         return fallback_plan
+    if week is None:
+        raise RuntimeError(f"El plan base no contiene la semana que empieza el {target_monday}.")
     try:
         context = _recent_coach_context(activities, wellness_detail, today)
         if extra_context:
             context.update(extra_context)
+        context["resumenes_coach_ia_ultimos_7_dias"] = _coach_tags_last_7_days(act_rows, today)
+        context["umbrales_atleta"] = {"peso_kg": 73, "FTP_W": PLAN_FTP_W, "LTHR_bpm": LTHR}
+        context["semana_objetivo"] = {
+            "inicio": target_monday.isoformat(),
+            "fin": (target_monday + datetime.timedelta(days=6)).isoformat(),
+            "fase": _season_phase(target_monday),
+            "tipo_semana_sugerido": week.get("tipo"),
+            "motivo_tipo_semana": re.sub(r"\s*La semana siguiente es provisional[^.]*\.", "",
+                                         safe_text(week.get("motivo"))).strip(),
+            "fechas": {
+                "martes_Run_calidad": (target_monday + datetime.timedelta(days=1)).isoformat(),
+                "jueves_Run_rodaje": (target_monday + datetime.timedelta(days=3)).isoformat(),
+                "viernes_Ride": (target_monday + datetime.timedelta(days=4)).isoformat(),
+                "sabado_Ride": (target_monday + datetime.timedelta(days=5)).isoformat(),
+                "domingo_Ride_tirada_larga_Z2": (target_monday + datetime.timedelta(days=6)).isoformat(),
+            },
+        }
     except Exception as exc:
         fallback_plan["origen_planificacion"] = f"Respaldo matemático (falló la recopilación para Gemini: {type(exc).__name__})"
         fallback_plan["analisis_diario"] = _fallback_daily_analysis(wellness_detail, today, type(exc).__name__)
         print(f"Aviso: no se pudo preparar el contexto Gemini ({exc}); se usa el plan matemático.", file=sys.stderr)
         return fallback_plan
-    system_prompt = (
-        "Eres el entrenador personal de Iván. Debes actuar con criterio deportivo conservador, "
-        "basarte exclusivamente en los datos recibidos y priorizar la continuidad y la recuperación. "
-        "No inventes datos, no prescribas gimnasio y no conviertas los días suaves en moderados.\n\n"
-        + TRAINER_PROFILE
-        + "\nREGLAS DE SALIDA Y PLANIFICACIÓN:\n"
-        "- Devuelve exclusivamente un objeto JSON válido, sin Markdown ni comentarios, con exactamente "
-        "dos claves principales: analisis_diario (string en español) y plan_semanal (array de entrenamientos).\n"
-        "- Cada elemento de plan_semanal contiene fecha (YYYY-MM-DD), deporte (Run o Ride), titulo, "
-        "carga_estimada (número) y descripcion (string con bloques del editor de intervals.icu).\n"
-        "- Planifica solo la semana actual lunes-domingo y nunca fechas anteriores a hoy. "
-        "No incluyas gimnasio ni otros deportes.\n"
-        "- Run solo martes (sesión variada de calidad cuando proceda) y jueves (rodaje aeróbico). "
-        "Cada paso de carrera usa formato '- Nm Zx HR (rango bpm)'. Rangos: Z1 (<125 bpm; puedes escribir "
-        "115-124 bpm), Z2 (125-154 bpm), Z3 (155-169 bpm), Z4 (170-184 bpm), Z5 (>184 bpm).\n"
-        "- Ride solo viernes, sábado y domingo. En bicicleta cada paso debe incluir un rango explícito "
-        "en vatios, por ejemplo '- 90m Z2 (145-160 W)' o '- 40m Z2 (150-165 W)'. No uses solo nombres "
-        "de zona sin vatios. No inventes zonas fisiológicas no definidas.\n"
-        "- Si hay Ride el domingo, debe ser tirada larga estricta Z2 con '- ... Z2 (145-160 W)' y en "
-        "las notas finales incluir literalmente 'pulso techo <145 bpm' y '60 g CH/h'.\n"
-        "- Máximo dos días duros/calidad en toda la semana. Viernes/sábado pueden ser calidad o gravel "
-        "técnico solo si la fatiga y la recuperación lo permiten. No encadenes dos sesiones exigentes "
-        "si los datos aconsejan prudencia.\n"
-        "- Si el pulso en reposo ha superado 52 bpm dos mañanas consecutivas, elimina toda calidad: "
-        "todos los entrenamientos deben ser suaves o descanso y no incluyas intervalos, series, tempo, "
-        "umbral ni FTP.\n"  
-        "- Recovery Score >= 50 % significa recuperación válida (verde): "
-        "permite entrenar con normalidad según el plan y el resto de métricas. "
-        "Solo debes adaptar la carga o intensidad cuando el Recovery Score sea "
-        "inferior al 50 % o cuando el pulso en reposo supere 52 bpm dos mañanas "
-        "consecutivas. No interpretes un Recovery Score del 50 % como señal de fatiga.\n"
-        "- Hoy y la fase se deducen de fecha_actual: Base hasta 2026-12-20; descarga 2026-12-21 a "
-        "2026-12-27; construcción enero 2027; test específico 2027-02-13; tapering desde 2027-02-22.\n"
-        "- En analisis_diario cruza sueño, VFC, pulso en reposo, CTL/ATL/Form y carga de las actividades "
-        "recientes; señala limitaciones por datos ausentes; recuerda controlar vatios/ritmo. Termina "
-        "con una recomendación inequívoca: Apretar, Adaptar o Descansar.\n"
-        "- La carga_estimada es una estimación orientativa, no una medición de intervals.icu.\n"
+
+    system_prompt = _plan_system_prompt()
+    previous_error = None
+    last_error = None
+    for attempt in (1, 2):
+        try:
+            raw = _gemini_request(system_prompt, _plan_user_text(context, previous_error), PLAN_RESPONSE_SCHEMA)
+            analysis, sessions = _validate_gemini_plan(raw, target_monday, context)
+            if not analysis:
+                analysis = _fallback_daily_analysis(wellness_detail, today, "Gemini no incluyó análisis")
+            return _apply_gemini_to_week(fallback_plan, analysis, sessions, target_monday)
+        except (ValueError, KeyError, TypeError) as exc:      # JSON o reglas inválidas: reintento guiado
+            last_error = exc
+            previous_error = str(exc)
+            print(f"Aviso: plan Gemini rechazado en el intento {attempt}/2 ({exc}).", file=sys.stderr)
+        except Exception as exc:                              # red, cuota, clave...: sin reintento
+            last_error = exc
+            break
+    print(f"Aviso: Gemini no disponible o respuesta inválida ({last_error}); se usa el plan matemático.", file=sys.stderr)
+    fallback_plan["origen_planificacion"] = f"Respaldo matemático (Gemini falló: {type(last_error).__name__})"
+    fallback_plan["analisis_diario"] = _fallback_daily_analysis(
+        wellness_detail, today, type(last_error).__name__
     )
-    try:
-        raw = _gemini_request(system_prompt, context)
-        analysis, sessions = _validate_gemini_plan(raw, today, context)
-        return _apply_gemini_to_week(fallback_plan, analysis, sessions, today)
-    except Exception as exc:
-        print(f"Aviso: Gemini no disponible o respuesta inválida ({exc}); se usa el plan matemático.", file=sys.stderr)
-        fallback_plan["origen_planificacion"] = f"Respaldo matemático (Gemini falló: {type(exc).__name__})"
-        fallback_plan["analisis_diario"] = _fallback_daily_analysis(
-            wellness_detail, today, type(exc).__name__
-        )
-        return fallback_plan
+    return fallback_plan
 
 
-def sync_weekly_plan(plan, today):
-    """Sincroniza solo Run/Ride de lunes a domingo de la semana actual."""
-    monday = today - datetime.timedelta(days=today.weekday())
-    sunday = monday + datetime.timedelta(days=6)
-    week = next(
-        (w for w in plan.get("semanas", []) if w.get("inicio") == monday.isoformat()),
-        None
-    )
-    if not week:
-        print("Aviso: no se encontró la semana actual en la planificación.")
-        return {"created": 0, "updated": 0, "deleted": 0}
+def merge_saved_weeks(plan, saved_plan, target_monday):
+    """Conserva, tal como estaban en datos.js, las semanas distintas de la semana objetivo."""
+    if not isinstance(saved_plan, dict):
+        return plan
+    saved = {w.get("inicio"): w for w in saved_plan.get("semanas", []) if isinstance(w, dict)}
+    plan["semanas"] = [
+        saved[w["inicio"]] if w.get("inicio") != target_monday.isoformat() and w.get("inicio") in saved else w
+        for w in plan.get("semanas", [])
+    ]
+    return plan
 
-    # La consulta queda acotada estrictamente a la semana actual.
+
+def _delete_autoplan_events(first_day, last_day):
+    """Borra los eventos WORKOUT propios [AutoPlan] entre first_day y last_day (ambos incluidos)."""
     query = urllib.parse.urlencode({
-        "oldest": monday.isoformat(),
-        "newest": sunday.isoformat(),
-        "category": "WORKOUT"
+        "oldest": first_day.isoformat(),
+        "newest": last_day.isoformat(),
+        "category": "WORKOUT",
     })
     existing = api(f"/athlete/{ATHLETE}/events?{query}")
     if not isinstance(existing, list):
         raise RuntimeError("No se pudo consultar el calendario de intervals.icu; no se modificará ningún evento.")
-
-    desired = {}
-    for day, sessions in week.get("dias", {}).items():
-        date = datetime.date.fromisoformat(day)
-        if date < monday or date > sunday or date < today:
-            continue  # no crear sesiones retrospectivas de esta semana
-        for session in sessions:
-            sport = session.get("deporte")
-            if sport not in ("C", "B"):
-                continue  # el gimnasio se conserva exclusivamente en datos.js
-            key = session.get("clave", "session")
-            external_id = f"autoplan-{day}-{key}"
-            title = safe_text(session.get("titulo")) or "Entrenamiento planificado"
-            duration = safe_text(session.get("duracion"))
-            description = safe_text(session.get("descripcion_editor") or session.get("descripcion"))
-            if not description:
-                description = workout_description({**session, "_date": day}, week.get("tipo", "estandar"))
-            if "[AutoPlan]" not in description:
-                description = description.rstrip() + "\n\n[AutoPlan]\n"
-            desired[external_id] = {
-                "category": "WORKOUT",
-                "start_date_local": day + "T00:00:00",
-                "type": "Run" if sport == "C" else "Ride",
-                "name": title,
-                "description": description,
-                "external_id": external_id,
-                **({"moving_time": duration_seconds(duration)} if duration_seconds(duration) else {}),
-                **({"icu_training_load": float(session["carga_estimada"])}
-                   if isinstance(session.get("carga_estimada"), (int, float))
-                   and math.isfinite(float(session["carga_estimada"])) else {})
-            }
-
-    # Solo se manipulan eventos WORKOUT con external_id propio y marca [AutoPlan].
-    candidates = {}
+    deleted = 0
     for event in existing:
         ext = safe_text(event.get("external_id"))
         if event.get("category") != "WORKOUT" or not ext.startswith("autoplan-") or event.get("id") is None:
+            continue
+        day = safe_text(event.get("start_date_local"))[:10]
+        if day and not first_day.isoformat() <= day <= last_day.isoformat():
             continue
         full = api(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}")
         if not isinstance(full, dict):
@@ -859,38 +1174,76 @@ def sync_weekly_plan(plan, today):
         creator = safe_text(full.get("created_by_id"))
         if creator and creator != ATHLETE:
             continue
-        candidates.setdefault(ext, []).append(full)
-
-    owned = {}
-    duplicate_owned = []
-    for ext, events in candidates.items():
-        events.sort(key=lambda e: str(e.get("updated") or ""), reverse=True)
-        owned[ext] = events[0]
-        duplicate_owned.extend(events[1:])
-
-    created = updated = deleted = 0
-    for event in duplicate_owned:
         api_request(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}", "DELETE")
         deleted += 1
-    for ext, event in owned.items():
-        if ext not in desired:
-            api_request(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(event['id']))}", "DELETE")
-            deleted += 1
-    for ext, payload in desired.items():
-        old = owned.get(ext)
-        if old:
-            api_request(f"/athlete/{ATHLETE}/events/{urllib.parse.quote(str(old['id']))}", "PUT", payload)
-            updated += 1
-        else:
+    return deleted
+
+
+def sync_weekly_plan(plan, today, week_start=None):
+    """Sube Run/Ride de la semana objetivo a intervals.icu (Paso 2 ya aplicado en el plan).
+
+    Antes de crear nada borra los eventos [AutoPlan] futuros de esa semana para evitar duplicados.
+    El gimnasio nunca se sube: se conserva exclusivamente en datos.js.
+    """
+    monday = week_start or (today - datetime.timedelta(days=today.weekday()))
+    sunday = monday + datetime.timedelta(days=6)
+    week = next((w for w in plan.get("semanas", []) if w.get("inicio") == monday.isoformat()), None)
+    if not week:
+        print("Aviso: no se encontró la semana objetivo en la planificación.")
+        return {"created": 0, "updated": 0, "deleted": 0, "errors": 0}
+
+    desired = []
+    for day, sessions in week.get("dias", {}).items():
+        date = datetime.date.fromisoformat(day)
+        if date < monday or date > sunday or date < today:
+            continue  # nunca se crean sesiones retrospectivas
+        for session in sessions:
+            sport = session.get("deporte")
+            if sport not in ("C", "B"):
+                continue  # el gimnasio se conserva exclusivamente en datos.js
+            key = session.get("clave", "session")
+            title = safe_text(session.get("titulo")) or "Entrenamiento planificado"
+            description = safe_text(session.get("descripcion_editor"))
+            structured = bool(description)
+            if not description:  # respaldo matemático: plantilla clásica por zonas
+                description = workout_description({**session, "_date": day}, week.get("tipo", "estandar"))
+            if "[AutoPlan]" not in description:
+                description = description.rstrip() + "\n\n[AutoPlan]\n"
+            payload = {
+                "category": "WORKOUT",
+                "start_date_local": day + "T08:00:00",
+                "type": "Run" if sport == "C" else "Ride",
+                "name": title,
+                "description": description,
+                "external_id": f"autoplan-{day}-{key}",
+            }
+            if not structured:
+                duration = safe_text(session.get("duracion"))
+                if duration_seconds(duration):
+                    payload["moving_time"] = duration_seconds(duration)
+                if (isinstance(session.get("carga_estimada"), (int, float))
+                        and math.isfinite(float(session["carga_estimada"]))):
+                    payload["icu_training_load"] = float(session["carga_estimada"])
+            desired.append(payload)
+
+    first_day = max(monday, today)
+    deleted = _delete_autoplan_events(first_day, sunday)
+    created = errors = 0
+    for payload in desired:
+        try:
             api_request(f"/athlete/{ATHLETE}/events", "POST", payload)
             created += 1
+        except Exception as exc:
+            errors += 1
+            print(f"Aviso: no se pudo crear {payload['external_id']} en intervals.icu: {exc}", file=sys.stderr)
 
     print(
         f"Calendario intervals.icu (semana {monday}–{sunday}): "
-        f"{created} creados, {updated} actualizados y {deleted} obsoletos eliminados; "
-        "solo Run/Ride y eventos propios [AutoPlan]."
+        f"{created} creados y {deleted} [AutoPlan] anteriores eliminados"
+        + (f"; {errors} errores" if errors else "")
+        + "; solo Run/Ride."
     )
-    return {"created": created, "updated": updated, "deleted": deleted}
+    return {"created": created, "updated": 0, "deleted": deleted, "errors": errors}
 
 def _js_value_end(source, start, key):
     """Devuelve el índice exclusivo del valor JS, admitiendo compuestos y escalares."""
@@ -1168,26 +1521,46 @@ def build_weekly_plan(wellness_rows, today):
 
 
 def parse_workout_structure(description):
-    """Convierte el texto de intervals.icu en bloques visuales y estima su duración/carga."""
+    """Convierte el texto de intervals.icu en bloques visuales y estima su duración/carga.
+
+    Admite encabezados con repeticiones ('Intervalos 6x' o '4x' en línea propia bajo el
+    encabezado), tiempos en minutos o segundos ('10m', '30s') e intensidades por zona
+    (Z2), '% FTP', '% LTHR' o porcentaje simple (ciclismo, % de FTP).
+    """
     blocks=[]; current=None
     for raw in (description or "").replace("\r", "").split("\n"):
         line=raw.strip()
         if not line or line == "[AutoPlan]": continue
+        rep_only=re.fullmatch(r"(\d+)\s*x",line,re.I)
+        if rep_only and current is not None and not current["steps"]:
+            current["reps"]=int(rep_only.group(1))
+            if not re.search(r"\b\d+\s*x\s*$",current["titulo"],re.I):
+                current["titulo"]=f"{current['titulo']} {current['reps']}x"
+            continue
         if line.startswith("-") and current is not None:
             step=line[1:].strip()
             m=re.search(r"(\d+(?:[.,]\d+)?)\s*m\b",step,re.I)
-            minutes=float(m.group(1).replace(",", ".")) if m else 0
+            s=re.search(r"(\d+(?:[.,]\d+)?)\s*s\b",step,re.I)
+            if m: minutes=float(m.group(1).replace(",", "."))
+            elif s: minutes=float(s.group(1).replace(",", "."))/60
+            else: minutes=0
             zone_match=re.search(r"\bZ(\d+)\b",step,re.I)
             zone=int(zone_match.group(1)) if zone_match else None
             if zone is None:
+                lthr_match=re.search(r"(\d+(?:[.,]\d+)?)\s*%\s*LTHR",step,re.I)
                 ftp_match=re.search(r"(\d+(?:[.,]\d+)?)\s*%\s*FTP",step,re.I)
-                if ftp_match:
-                    pct=float(ftp_match.group(1).replace(",", "."))
+                bare_match=re.search(r"(\d+(?:[.,]\d+)?)\s*%",step)
+                if lthr_match:
+                    pct=float(lthr_match.group(1).replace(",", "."))
+                    zone=1 if pct<73 else 2 if pct<90 else 3 if pct<99 else 4 if pct<108 else 5
+                elif ftp_match or bare_match:
+                    pct=float((ftp_match or bare_match).group(1).replace(",", "."))
                     zone=1 if pct<55 else 2 if pct<75 else 3 if pct<90 else 4 if pct<105 else 5
             current["steps"].append({"texto":step,"min":minutes,"zona":zone})
         else:
-            current={"titulo":line,"steps":[]}; blocks.append(current)
-    total=sum(st["min"] for b in blocks for st in b["steps"])
+            header_reps=re.search(r"\b(\d+)\s*x\s*$",line,re.I)
+            current={"titulo":line,"steps":[],"reps":int(header_reps.group(1)) if header_reps else 1}; blocks.append(current)
+    total=sum(st["min"]*b["reps"] for b in blocks for st in b["steps"])
     # Estimación de TSS a partir de duración y zona prescrita; se usa solo
     # cuando intervals.icu no aporta una carga prevista explícita.
     weighted=0.0
@@ -1195,7 +1568,7 @@ def parse_workout_structure(description):
         for st in b["steps"]:
             z=st["zona"] or 2
             factor=min(1.15, max(.45, {1:.55,2:.70,3:.85,4:.98,5:1.12,6:1.25}.get(z,.75)))
-            weighted += st["min"]/60 * factor*factor*100
+            weighted += st["min"]*b["reps"]/60 * factor*factor*100
     return blocks, round(total*60), round(weighted) if total else None
 
 def compliance_score(actual_seconds, actual_load, planned_seconds, planned_load):
@@ -1270,7 +1643,7 @@ def build_training_links(activities, act_rows, weekly_plan, oldest, today):
                 sport=session.get("deporte")
                 if sport not in ("B","C"): continue
                 if planned_by_day.get((day,sport)): continue
-                try: desc=workout_description({**session,"_date":day},week.get("tipo","estandar"))
+                try: desc=session.get("descripcion_editor") or workout_description({**session,"_date":day},week.get("tipo","estandar"))
                 except Exception: desc=""
                 blocks,block_seconds,estimated_load=parse_workout_structure(desc)
                 duration=duration_seconds(session.get("duracion")) or block_seconds
@@ -1858,6 +2231,7 @@ for _activity_id, _row in activity_rows_by_id.items():
         while len(_row) <= 17:
             _row.append(None)
         _row[17] = _old_coach_by_id[_activity_id]
+_saved_plan_loaded = isinstance(_saved_plan, dict)
 if not isinstance(_saved_plan, dict):
     _saved_plan = build_weekly_plan([], now)
 
@@ -1868,9 +2242,12 @@ if PLAN_MODE:
     plan_context = _weekly_plan_context_from_saved_data(activities, act_rows, now)
     plan_context.update(_recent_coach_context(activities, wellness_detail, now))
     plan_semanal = generate_gemini_coach_plan(
-        activities, wellness_detail, now, plan_semanal, extra_context=plan_context
+        activities, wellness_detail, now, plan_semanal, extra_context=plan_context, act_rows=act_rows
     )
-    calendar_sync = sync_weekly_plan(plan_semanal, now)
+    _target_monday = _plan_target_monday(now)
+    if _saved_plan_loaded:
+        plan_semanal = merge_saved_weeks(plan_semanal, _saved_plan, _target_monday)
+    calendar_sync = sync_weekly_plan(plan_semanal, now, _target_monday)
 else:
     plan_semanal = _saved_plan
     calendar_sync = {"created": 0, "updated": 0, "deleted": 0, "modo": "sincronización omitida"}
