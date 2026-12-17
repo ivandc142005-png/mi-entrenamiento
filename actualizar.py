@@ -399,7 +399,7 @@ def workout_description(session, week_kind):
 
 
 
-GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_MODEL = "gemini-3.8-flash"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
@@ -517,24 +517,18 @@ def _recent_coach_context(activities, wellness_detail, today):
     }
 
 
-def _gemini_urlopen(request, timeout=90, attempts=3):
-    """POST a Gemini con hasta 3 intentos y espera de 4 s ante errores transitorios."""
+def _gemini_urlopen(request, timeout=90, attempts=4):
+    """Un intento inicial y hasta 3 reintentos, exclusivamente para HTTP 429/503."""
     for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            if exc.code not in (429, 500, 502, 503, 504) or attempt == attempts:
+            if exc.code not in (429, 503) or attempt == attempts:
                 raise
             error = exc
-        except urllib.error.URLError as exc:
-            if not isinstance(exc.reason, TimeoutError) or attempt == attempts:
-                raise
-            error = exc
-        except TimeoutError as exc:
-            if attempt == attempts:
-                raise
-            error = exc
+        except (urllib.error.URLError, TimeoutError):
+            raise
 
         print(
             f"Aviso: Gemini falló ({error}); "
@@ -687,10 +681,10 @@ def _apply_gemini_to_week(fallback_plan, analysis, sessions, today):
             "descripcion_editor": item["descripcion"],
         })
     first_week["dias"] = days
-    first_week["origen"] = "Gemini API · gemini-3.5-flash-lite"
+    first_week["origen"] = "Gemini API · gemini-3.8-flash"
     first_week["analisis_diario"] = analysis
     fallback_plan["analisis_diario"] = analysis
-    fallback_plan["origen_planificacion"] = "Gemini API · gemini-3.5-flash-lite"
+    fallback_plan["origen_planificacion"] = "Gemini API · gemini-3.8-flash"
     return fallback_plan
 
 def _fallback_daily_analysis(wellness_detail, today, reason):
@@ -729,7 +723,7 @@ def _fallback_daily_analysis(wellness_detail, today, reason):
         "Mantén los días suaves realmente suaves y no añadas intensidad ni volumen por iniciativa propia."
     )
 
-def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan):
+def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan, extra_context=None):
     """Gemini como motor principal; devuelve el respaldo matemático intacto ante cualquier fallo."""
     if not GEMINI_API_KEY:
         print("Aviso: GEMINI_API_KEY no configurada; se utiliza el plan matemático.", file=sys.stderr)
@@ -740,6 +734,8 @@ def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan
         return fallback_plan
     try:
         context = _recent_coach_context(activities, wellness_detail, today)
+        if extra_context:
+            context.update(extra_context)
     except Exception as exc:
         fallback_plan["origen_planificacion"] = f"Respaldo matemático (falló la recopilación para Gemini: {type(exc).__name__})"
         fallback_plan["analisis_diario"] = _fallback_daily_analysis(wellness_detail, today, type(exc).__name__)
@@ -1308,9 +1304,10 @@ def build_training_links(activities, act_rows, weekly_plan, oldest, today):
 
 try:
     from zoneinfo import ZoneInfo
-    now=datetime.datetime.now(ZoneInfo("Europe/Madrid")).date()
+    _local_now = datetime.datetime.now(ZoneInfo("Europe/Madrid"))
 except Exception:
-    now=datetime.datetime.now().date()
+    _local_now = datetime.datetime.now()
+now = _local_now.date()
 oldest=now-datetime.timedelta(days=56)
 oldest60=now-datetime.timedelta(days=60)
 activities=api(f"/athlete/{ATHLETE}/activities?oldest={oldest.isoformat()}&newest={now.isoformat()}")
@@ -1658,69 +1655,106 @@ def _coach_activity_payload(activity, streams, wellness_row, description):
     }
 
 
+
+def _read_js_value_property(source, key):
+    """Lee un valor JSON de primer nivel de datos.js sin ejecutar JavaScript."""
+    match = re.search(r"(?m)^\s*" + re.escape(key) + r"\s*:", source)
+    if not match:
+        return None
+    i = match.end()
+    while i < len(source) and source[i].isspace():
+        i += 1
+    end = _js_value_end(source, i, key)
+    try:
+        return json.loads(source[i:end])
+    except (ValueError, TypeError):
+        return None
+
+
+def _planned_session_for_day(plan, day, kind):
+    if not isinstance(plan, dict):
+        return None
+    for week in plan.get("semanas", []):
+        if week.get("inicio", "") <= day <= week.get("fin", ""):
+            for session in week.get("dias", {}).get(day, []):
+                if (kind in ("Run", "TrailRun", "VirtualRun") and session.get("deporte") == "C") or (
+                    kind in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide")
+                    and session.get("deporte") == "B"
+                ):
+                    return session
+    return None
+
+
+def _wellness_7d_summary(wellness_detail, day):
+    start = day - datetime.timedelta(days=6)
+    rows = [r for r in wellness_detail if r.get("date") and
+            start.isoformat() <= r["date"] <= day.isoformat()]
+    return {
+        "desde": start.isoformat(), "hasta": day.isoformat(),
+        "VFC_RMSSD_media": mean_or_none([r.get("hrv") for r in rows]),
+        "pulso_reposo_medio_bpm": mean_or_none([r.get("restingHR") for r in rows]),
+        "sueno_medio_h": mean_or_none([r.get("sleepHours") for r in rows]),
+        "carga_media_ATL": mean_or_none([r.get("atl") for r in rows]),
+        "CTL_medio": mean_or_none([r.get("ctl") for r in rows]),
+        "dias_con_datos": len(rows),
+    }
+
+
 def _generate_post_workout_comment(context):
     if not GEMINI_API_KEY:
         raise RuntimeError("No está definida GEMINI_API_KEY.")
-    system_prompt = """Eres el entrenador personal de Iván. Redacta un análisis post-entrenamiento en español, cercano, directo y técnicamente riguroso.
-Devuelve exclusivamente un comentario de 3-4 frases y 60-80 palabras; no uses títulos, listas ni emojis.
-Evalúa la intensidad real y contrástala con el objetivo del día. Detecta expresamente si un rodaje o fondo que debía ser Z2 acabó en Z3 o más alto, usando el tiempo en zonas y los datos disponibles. Señala un dato positivo concreto y termina con una indicación útil de recuperación o nutrición.
-Perfil: Iván, 73 kg. Objetivo 114 Gravel Race Express (68 km, +484 m), 7 marzo 2027. FTP 232 W; LTHR 172 bpm. Carrera: Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici: Z2 150-165 W y 138-143 bpm; fondo largo 145-160 W y pulso <145 bpm. FC reposo habitual 47-49; si supera 52 dos mañanas seguidas, eliminar calidad. Máximo dos días duros por semana. Iván tiende a convertir sesiones suaves en Z3 y pasarse de vatios en las tiradas largas. Nutrición: unos 140 g proteína/día y 60 g hidratos/h en salidas largas.
-No inventes datos, no afirmes que una métrica falta si sí aparece y no confundas datos no registrados con valores cero. Si la actividad es gimnasio, comenta los ejercicios, series y cargas detectados sin inventar el esfuerzo."""
+    system_prompt = """Eres el entrenador personal de Iván. Analiza una sesión Run o Ride con criterio deportivo conservador.
+Devuelve exclusivamente JSON válido con exactamente estas claves:
+{"resumen":"2-3 párrafos breves en español","fatiga":"baja|media|alta","cumplimiento":85}
+El resumen debe valorar ejecución, ritmo/vatios respecto al objetivo planificado y recuperación. Usa los streams y tiempos en zonas; no inventes datos ausentes. Recovery Score >= 50% es verde/normal y no implica fatiga por sí solo. FTP 232 W, LTHR 172 bpm. Carrera Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici Z2 150-165 W; fondo largo 145-160 W y pulso <145 bpm."""
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text":
-            "Analiza esta actividad y devuelve solo el comentario solicitado:\n" +
+            "Devuelve el objeto JSON solicitado para esta sesión:\n" +
             json.dumps(context, ensure_ascii=False, separators=(",", ":"))
         }]}],
-        "generationConfig": {"maxOutputTokens": 220}
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 700}
     }
     request = urllib.request.Request(
-        GEMINI_URL,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        GEMINI_URL, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY,
-                 "User-Agent": "training-dashboard-gemini/1.0"},
-        method="POST"
+                 "User-Agent": "training-dashboard-gemini/1.0"}, method="POST"
     )
     result = _gemini_urlopen(request)
     candidates = result.get("candidates") or []
     parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    comment = " ".join(safe_text(part.get("text")) for part in parts if isinstance(part, dict)).strip()
-    comment = re.sub(r"^\s*```(?:text)?\s*|\s*```\s*$", "", comment, flags=re.I).strip()
-    if not comment:
-        raise ValueError("Gemini devolvió un comentario vacío.")
-    words = re.findall(r"\b[\wÁÉÍÓÚÜÑáéíóúüñ]+(?:[-'][\wÁÉÍÓÚÜÑáéíóúüñ]+)*\b", comment)
-    if len(words) < 45 or len(words) > 95:
-        print(f"Aviso: comentario de Gemini fuera del rango aproximado de 60-80 palabras ({len(words)} palabras).", file=sys.stderr)
-    return comment
+    raw = "".join(safe_text(part.get("text")) for part in parts if isinstance(part, dict)).strip()
+    if not raw:
+        raise ValueError("Gemini devolvió una respuesta vacía.")
+    coach = json.loads(raw)
+    if not isinstance(coach, dict) or set(coach) != {"resumen", "fatiga", "cumplimiento"}:
+        raise ValueError("JSON Coach IA: claves no válidas.")
+    if not isinstance(coach["resumen"], str) or not coach["resumen"].strip():
+        raise ValueError("JSON Coach IA: resumen vacío.")
+    if coach["fatiga"] not in ("baja", "media", "alta"):
+        raise ValueError("JSON Coach IA: fatiga debe ser baja, media o alta.")
+    if isinstance(coach["cumplimiento"], bool) or not isinstance(coach["cumplimiento"], (int, float)):
+        raise ValueError("JSON Coach IA: cumplimiento debe ser numérico.")
+    if not 0 <= coach["cumplimiento"] <= 100:
+        raise ValueError("JSON Coach IA: cumplimiento fuera de 0-100.")
+    coach["cumplimiento"] = int(round(coach["cumplimiento"]))
+    coach["resumen"] = coach["resumen"].strip()
+    return coach
 
 
 def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, today):
-    """Analiza solo actividades nuevas de los últimos tres días y sincroniza el comentario."""
-    old_source = DATA_FILE.read_text(encoding="utf-8") if DATA_FILE.exists() else ""
-    old_rows = _read_js_array_property(old_source, "act")
-    old_by_id = {}
-    old_by_signature = {}
-    for row in old_rows:
-        if not isinstance(row, list) or len(row) < 16 or not safe_text(row[15]):
-            continue
-        comment = safe_text(row[15])
-        if len(row) > 16 and row[16] is not None:
-            old_by_id[str(row[16])] = comment
-        if len(row) > 4:
-            old_by_signature[(safe_text(row[0]), safe_text(row[1]), int(number({"v": row[4]}, "v", default=0) or 0))] = comment
-
+                                   coach_streams, wellness_detail, today, saved_plan):
+    """Analiza Run/Ride recientes sin [Coach IA]; WeightTraining queda excluido."""
     wellness_by_date = {row.get("date"): row for row in wellness_detail if row.get("date")}
     cutoff = (today - datetime.timedelta(days=2)).isoformat()
-    analysed = 0
-    reused = 0
+    analysed = skipped = 0
     for activity in activities:
         day = date_of(activity)
         if not day or day < cutoff or day > today.isoformat():
             continue
         kind = safe_text(activity.get("type"))
-        if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide",
-                        "IndoorRide", "Run", "TrailRun", "VirtualRun", "WeightTraining", "Workout"):
+        if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide",
+                        "EBikeRide", "IndoorRide", "Run", "TrailRun", "VirtualRun"):
             continue
         activity_id = activity.get("id")
         if activity_id is None:
@@ -1728,70 +1762,128 @@ def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
         activity_id = str(activity_id)
         try:
             detail = api(f"/activity/{urllib.parse.quote(activity_id)}")
-            if not isinstance(detail, dict):
-                detail = activity
+            merged = {**activity, **detail} if isinstance(detail, dict) else activity
         except Exception as exc:
-            print(f"Aviso: no se pudo leer el detalle de {activity_id} para Coach IA: {exc}", file=sys.stderr)
-            detail = activity
-        merged = {**activity, **detail}
-        description = safe_text(
-            merged.get("description") or merged.get("icu_athlete_notes")
-            or merged.get("athlete_notes") or merged.get("notes")
-        )
-        activity_name = safe_text(merged.get("name")) or "Actividad"
-        original_description = re.split(r"(?:🤖\s*)?\[Coach IA\]\s*:", description, maxsplit=1, flags=re.I)[0].rstrip()
-        if original_description:
-            notes[f"{day}|{activity_name}"] = original_description
-        comment = _coach_comment_from_description(description)
-        if comment:
-            reused += 1
-        else:
-            row = activity_rows_by_id.get(activity_id)
-            signature = (day, activity_type(kind), int(number(merged, "moving_time", default=0) or 0))
-            comment = old_by_id.get(activity_id) or old_by_signature.get(signature) or ""
-            if comment:
-                reused += 1
-            else:
-                try:
-                    context = _coach_activity_payload(
-                        merged, coach_streams.get(activity_id, {}),
-                        wellness_by_date.get(day), description
-                    )
-                    comment = _generate_post_workout_comment(context)
-                    analysed += 1
-                except Exception as exc:
-                    print(f"Aviso: no se pudo generar Coach IA para {activity_id}: {exc}", file=sys.stderr)
-                    comment = ""
-
-        if comment:
-            # La descripción original se conserva íntegra; solo se añade el bloque IA si aún no existe.
-            if not _coach_comment_from_description(description):
-                updated_description = (description.rstrip() + "\n\n" if description.strip() else "") + "🤖 [Coach IA]: " + comment
-                try:
-                    api_request(f"/activity/{urllib.parse.quote(activity_id)}", "PUT",
-                                {"description": updated_description})
-                except Exception as exc:
-                    print(f"Aviso: no se pudo guardar Coach IA en intervals.icu para {activity_id}: {exc}", file=sys.stderr)
+            print(f"Aviso: no se pudo leer el detalle de {activity_id}: {exc}", file=sys.stderr)
+            merged = activity
+        description = safe_text(merged.get("description") or merged.get("icu_athlete_notes")
+                                or merged.get("athlete_notes") or merged.get("notes"))
+        if re.search(r"\[Coach IA\]", description, re.I):
+            skipped += 1
+            continue
+        try:
+            planned = _planned_session_for_day(saved_plan, day, kind)
+            raw_streams = coach_streams.get(activity_id, {})
+            session_data = _coach_activity_payload(
+                merged, raw_streams, wellness_by_date.get(day), description
+            )
+            # Muestras de los streams originales cada 15 s: suficientes para valorar
+            # ritmo/vatios y zonas sin enviar cientos de miles de puntos a Gemini.
+            session_data["streams_brutos_muestreados_15s"] = {
+                key: sample(raw_streams.get(key) or [])
+                for key in ("time", "watts", "heartrate", "velocity_smooth", "cadence", "distance")
+                if raw_streams.get(key)
+            }
+            session_data["descripcion_original"] = description or None
+            context = {
+                "sesion_real": session_data,
+                "objetivo_planificado": planned,
+                "wellness_media_ultimos_7_dias": _wellness_7d_summary(
+                    wellness_detail, datetime.date.fromisoformat(day)
+                ),
+                "contexto": {"atleta": "Iván", "peso_kg": 73, "FTP_W": 232, "LTHR_bpm": 172,
+                             "recovery_score_desde_50": "verde/normal"}
+            }
+            coach = _generate_post_workout_comment(context)
+            block = (f"🤖 [Coach IA] (Cumplimiento: {coach['cumplimiento']}% | "
+                     f"Fatiga: {coach['fatiga']}):\n{coach['resumen']}")
+            updated_description = (description.rstrip() + "\n\n" if description.strip() else "") + block
+            api_request(f"/activity/{urllib.parse.quote(activity_id)}", "PUT",
+                        {"description": updated_description})
             row = activity_rows_by_id.get(activity_id)
             if row is not None:
-                while len(row) <= 16:
+                # `act` es un array de columnas en el dashboard actual: se conserva
+                # íntegro su esquema y se añade el objeto completo como columna 18.
+                while len(row) <= 17:
                     row.append(None)
-                row[15] = comment
-                row[16] = activity_id
-    print(f"Coach IA: {analysed} análisis nuevos, {reused} comentarios reutilizados (últimos 3 días).")
+                row[17] = coach
+            notes[f"{day}|{safe_text(merged.get('name')) or 'Actividad'}"] = updated_description
+            analysed += 1
+        except Exception as exc:
+            print(f"Aviso: no se pudo generar/guardar Coach IA para {activity_id}: {exc}", file=sys.stderr)
+    print(f"Coach IA: {analysed} sesiones analizadas; {skipped} ya tenían [Coach IA].")
 
 
-plan_semanal=build_weekly_plan(wellness_rows,now)
-plan_semanal=generate_gemini_coach_plan(activities,wellness_detail,now,plan_semanal)
-analisis_diario=plan_semanal.get("analisis_diario","")
-# La sincronización ocurre después de generar ambas semanas. Si falla la API del
-# calendario, el script aborta antes de publicar datos.js para no ocultar el error.
-calendar_sync=sync_weekly_plan(plan_semanal,now)
+def _weekly_plan_context_from_saved_data(activities, act_rows, today):
+    """Contexto de carga de 4 semanas y comentarios Coach IA de la semana."""
+    four_weeks_ago = today - datetime.timedelta(days=27)
+    volumes = {}
+    for activity in activities:
+        day = date_of(activity)
+        if not day or day < four_weeks_ago.isoformat() or day > today.isoformat():
+            continue
+        typ = safe_text(activity.get("type"))
+        if typ not in ("Run", "TrailRun", "VirtualRun", "Ride", "VirtualRide", "GravelRide",
+                       "MountainBikeRide", "EBikeRide", "IndoorRide"):
+            continue
+        week = (datetime.date.fromisoformat(day) - datetime.timedelta(days=datetime.date.fromisoformat(day).weekday())).isoformat()
+        item = volumes.setdefault(week, {"sesiones": 0, "duracion_min": 0, "carga": 0})
+        item["sesiones"] += 1
+        item["duracion_min"] += (number(activity, "moving_time", default=0) or 0) / 60
+        item["carga"] += number(activity, "icu_training_load", "training_load", default=0) or 0
+    return {"volumen_carga_ultimas_4_semanas": volumes,
+            "resumenes_coach_ia_ultimos_7_dias": [
+                {"fecha": row[0], "tipo": row[1], "nombre": row[2], "coachIA": row[17]}
+                for row in act_rows if isinstance(row, list) and len(row) > 17 and
+                row[17] and row[0] >= (today - datetime.timedelta(days=today.weekday())).isoformat()
+            ]}
+
+
+# --- MODO DE EJECUCIÓN ---
+_FORCE_PLAN = ("--plan" in sys.argv[1:] or
+               os.environ.get("GENERAR_PLAN", "").strip().lower() in ("1", "true", "yes", "si"))
+PLAN_MODE = _FORCE_PLAN or (_local_now.weekday() == 6 and
+                            (_local_now.hour, _local_now.minute) >= (20, 0))
+
+# El plan persistido se carga antes de procesar sesiones: el modo diario nunca lo reemplaza.
+_existing_source = DATA_FILE.read_text(encoding="utf-8") if DATA_FILE.exists() else ""
+_saved_plan = _read_js_value_property(_existing_source, "planSemanal")
+_old_act_rows = _read_js_array_property(_existing_source, "act")
+_old_coach_by_id = {
+    str(r[16]): r[17] for r in _old_act_rows
+    if isinstance(r, list) and len(r) > 17 and r[16] is not None and isinstance(r[17], dict)
+}
+for _activity_id, _row in activity_rows_by_id.items():
+    if _activity_id in _old_coach_by_id:
+        while len(_row) <= 17:
+            _row.append(None)
+        _row[17] = _old_coach_by_id[_activity_id]
+if not isinstance(_saved_plan, dict):
+    _saved_plan = build_weekly_plan([], now)
+
+
+# El modo normal solo consume el plan guardado; no lo regenera ni toca eventos [AutoPlan].
+if PLAN_MODE:
+    plan_semanal = build_weekly_plan(wellness_rows, now)
+    plan_context = _weekly_plan_context_from_saved_data(activities, act_rows, now)
+    plan_context.update(_recent_coach_context(activities, wellness_detail, now))
+    plan_semanal = generate_gemini_coach_plan(
+        activities, wellness_detail, now, plan_semanal, extra_context=plan_context
+    )
+    calendar_sync = sync_weekly_plan(plan_semanal, now)
+else:
+    plan_semanal = _saved_plan
+    calendar_sync = {"created": 0, "updated": 0, "deleted": 0, "modo": "sincronización omitida"}
 
 plan_catalog, plan_links = build_training_links(activities, act_rows, plan_semanal, oldest, now)
+# Reservamos las columnas 16/17 para ID y objeto Coach IA, tras la columna planRealizado (14).
+for _activity_id, _row in activity_rows_by_id.items():
+    while len(_row) <= 16:
+        _row.append(None)
+    _row[16] = _activity_id
 
 generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, now)
+                               coach_streams, wellness_detail, now, plan_semanal)
 
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
@@ -1800,8 +1892,9 @@ for key,value in (("act",act_rows),("planes",plan_catalog),("planRealizado",plan
         source=js_replace_property(source,key,value)
     else:
         source=js_upsert_property(source,key,value)
-source=js_upsert_property(source,"planSemanal",plan_semanal)
-source=js_upsert_property(source,"analisisDiario",analisis_diario)
+if PLAN_MODE:
+    source=js_upsert_property(source,"planSemanal",plan_semanal)
+    source=js_upsert_property(source,"analisisDiario",plan_semanal.get("analisis_diario",""))
 source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
 DATA_FILE.write_text(source,encoding="utf-8")
-print(f"datos.js actualizado: {len(act_rows)} actividades (56 días), {len(wellness_rows)} días wellness (60 días), {sum(1 for x in wellness_detail if x.get("remSecs") is not None or x.get("deepSecs") is not None)} días con fases de sueño, {stream_count} streams, {len(series)} series, curva de potencia 42 días y {len(gym_sessions)} sesiones de gimnasio con pesos detectados; planificación semanal: {plan_semanal['semanas'][0]['etiqueta']}; sincronización de calendario: {calendar_sync}.")
+print(f"datos.js actualizado en modo {'PLAN' if PLAN_MODE else 'DIARIO'}: {len(act_rows)} actividades, {stream_count} streams; calendario: {calendar_sync}.")
