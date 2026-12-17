@@ -677,7 +677,7 @@ PLAN_RESPONSE_SCHEMA = {
                     "fecha": {"type": "STRING"},
                     "deporte": {"type": "STRING", "enum": ["Run", "Ride"]},
                     "titulo": {"type": "STRING"},
-                    "descripcion_breve": {"type": "STRING"},
+                "descripcion_editor": {"type": "STRING"},
                     "bloques": {
                         "type": "ARRAY",
                         "items": {
@@ -692,13 +692,18 @@ PLAN_RESPONSE_SCHEMA = {
                                 "descanso_seg": {"type": "INTEGER"},
                                 "descanso_pct": {"type": "INTEGER"},
                             },
-                            "required": ["fase", "repeticiones", "trabajo_min", "trabajo_seg",
-                                         "intensidad_pct", "descanso_min", "descanso_seg",
-                                         "descanso_pct"],
+                            "required": [
+                                "fase", "repeticiones", "trabajo_min", "trabajo_seg",
+                                "intensidad_pct", "descanso_min", "descanso_seg",
+                                "descanso_pct"
+                            ],
                         },
                     },
-                },
-                "required": ["fecha", "deporte", "titulo", "descripcion_breve", "bloques"],
+                    },
+                    "required": [
+                        "fecha", "deporte", "titulo", "descripcion_breve",
+                        "descripcion_editor", "bloques"
+                    ],  
             },
         },
     },
@@ -771,61 +776,88 @@ def _plan_time_text(minutes, seconds):
     return f"{minutes * 60 + seconds}s" if seconds > 0 else f"{minutes}m"
 
 
-def intervals_workout_text(sesion):
-    """Función pura: sesión JSON de Gemini -> texto `description` de intervals.icu.
+def clean_intervals_description(description, sport, validate=True):
+    """Limpia y valida la sintaxis de entrenamiento de intervals.icu."""
 
-    Ride  -> '- 10m 65%'       (porcentaje de FTP)
-    Run   -> '- 10m 65% LTHR'  (porcentaje de pulso umbral)
-    Cada paso empieza por '- '. Con repeticiones > 1 se escribe una línea '4x'
-    seguida del intervalo de trabajo y del de descanso. Ejemplo (Run):
+    text = str(description or "").replace("\r\n", "\n").replace("\r", "\n")
 
-        Warmup
-        - 10m 65% LTHR
+    # Normalizar viñetas y eliminar espacios entre guion y duración.
+    text = re.sub(
+        r"(?m)^\s*[-•*]\s*(?=\d+(?:m|s)\b)",
+        "-",
+        text
+    )
 
-        Main Set
-        4x
-        - 4m 98% LTHR
-        - 2m 65% LTHR
+    text = re.sub(r"[ \t]+$", "", text)
+    text = text.strip()
 
-        Cooldown
-        - 10m 60% LTHR
-    """
-    sport = sesion.get("deporte")
+    if not text:
+        raise ValueError("descripcion_editor está vacía.")
+
+    if not validate:
+        return text + "\n"
+
     if sport not in ("Run", "Ride"):
-        raise ValueError(f"Deporte no admitido: {sport!r}.")
-    suffix = " LTHR" if sport == "Run" else ""
-    raw_blocks = sesion.get("bloques")
-    if not isinstance(raw_blocks, list) or not raw_blocks:
-        raise ValueError("La sesión no tiene bloques.")
+        raise ValueError(f"Deporte no válido: {sport}")
 
-    def step(minutes, seconds, pct):
-        return f"- {_plan_time_text(minutes, seconds)} {_plan_pct_text(pct)}%{suffix}"
+    if "•" in text:
+        raise ValueError("Se encontraron viñetas no permitidas.")
 
-    ordered = sorted(raw_blocks, key=lambda b: PLAN_FASE_ORDEN[_plan_fase(b.get("fase"))])
-    sections = []
-    for block in ordered:
-        fase = _plan_fase(block.get("fase"))
-        reps = max(1, int(block.get("repeticiones") or 1))
-        steps = [step(block.get("trabajo_min"), block.get("trabajo_seg"), block.get("intensidad_pct"))]
-        if reps > 1 and (int(block.get("descanso_min") or 0) * 60 + int(block.get("descanso_seg") or 0)) > 0:
-            steps.append(step(block.get("descanso_min"), block.get("descanso_seg"),
-                              block.get("descanso_pct")))
-        previous = sections[-1] if sections else None
-        # Los bloques simples contiguos de la misma fase comparten encabezado;
-        # un bloque con repeticiones siempre abre su propia sección.
-        if reps == 1 and previous and previous["fase"] == fase and previous["reps"] == 1:
-            previous["steps"].extend(steps)
-        else:
-            sections.append({"fase": fase, "reps": reps, "steps": steps})
+    intensity_pattern = (
+        r"(?:Z[1-7]|al \d+-\d+W)"
+        if sport == "Ride"
+        else r"(?:Z[1-7]|al \d+-\d+bpm|al \d+:\d{2}-\d+:\d{2}/km)"
+    )
 
-    lines = []
-    for section in sections:
-        lines.append(PLAN_SECCION_TITULO[section["fase"]])
-        if section["reps"] > 1:
-            lines.append(f"{section['reps']}x")
-        lines.extend(section["steps"])
-        lines.append("")
-    return "\n".join(lines).rstrip("\n") + "\n"
+    step_pattern = re.compile(
+        rf"^-\d+(?:m|s) {intensity_pattern}$",
+        re.IGNORECASE
+    )
+
+    header_pattern = re.compile(
+        r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]*"
+        r"(?:\s+\d+x)?$",
+        re.IGNORECASE
+    )
+
+    sections = re.split(r"\n\s*\n", text)
+
+    for index, section in enumerate(sections, 1):
+        lines = section.splitlines()
+
+        if len(lines) < 2:
+            raise ValueError(
+                f"Bloque {index}: falta la cabecera o los pasos."
+            )
+
+        header = lines[0].strip()
+
+        if not header_pattern.fullmatch(header):
+            raise ValueError(
+                f"Bloque {index}: cabecera no válida: {header!r}."
+            )
+
+        for step in lines[1:]:
+            if not step_pattern.fullmatch(step.strip()):
+                raise ValueError(
+                    f"Bloque {index}: paso incompatible con {sport}: "
+                    f"{step!r}. Formato obligatorio: -20m Z1."
+                )
+
+    return "\n\n".join(sections) + "\n"
+
+
+def intervals_workout_text(sesion):
+    """Obtiene la descripción limpia generada por Gemini."""
+
+    sport = sesion.get("deporte")
+    description = sesion.get("descripcion_editor")
+
+    return clean_intervals_description(
+        description,
+        sport,
+        validate=True
+    )
 
 
 def _plan_session_metrics(sesion):
@@ -970,6 +1002,60 @@ def _validate_gemini_plan(result, target_monday, context):
         if not title or not brief:
             raise ValueError(f"{label}: faltan titulo o descripcion_breve.")
         blocks = _normalize_plan_blocks(sport, day.weekday(), item.get("bloques"), label)
+        title = safe_text(item.get("titulo"))[:80]
+        brief = safe_text(item.get("descripcion_breve"))
+
+        if not title or not brief:
+            raise ValueError(f"{label}: faltan titulo o descripcion_breve.")
+
+        # Validación estricta de la descripción para intervals.icu.
+        description_editor = clean_intervals_description(
+            item.get("descripcion_editor"),
+            sport,
+            validate=True
+        )
+
+        blocks = _normalize_plan_blocks(
+            sport, day.weekday(), item.get("bloques"), label
+        )
+
+        seconds, _load = _plan_session_metrics({"bloques": blocks})
+
+        low_s, high_s = (20 * 60, 120 * 60) if sport == "Run" else (30 * 60, 300 * 60)
+
+        if not low_s <= seconds <= high_s:
+            raise ValueError(
+                f"{label}: duración total {seconds // 60} min "
+                f"fuera de {low_s // 60}-{high_s // 60} min."
+            )
+
+        hard = _plan_is_hard(sport, blocks)
+
+        if sport == "Run" and day.weekday() == 3 and hard:
+            raise ValueError(
+                f"{label}: el jueves es rodaje aeróbico."
+            )
+
+        if hard:
+            hard_days.add(day)
+
+        if sport == "Ride" and day.weekday() == 6:
+            for needle, text in (
+                ("145-160 W", "Z2 145-160 W"),
+                ("<145 bpm", "pulso techo <145 bpm"),
+                ("60 g CH/h", "60 g CH/h")
+            ):
+                if needle not in brief:
+                    brief = brief.rstrip(" .") + f". {text}."
+
+        normalized.append({
+            "fecha": day.isoformat(),
+            "deporte": sport,
+            "titulo": title,
+            "descripcion_breve": brief,
+            "descripcion_editor": description_editor,
+            "bloques": blocks
+        })
         seconds, _load = _plan_session_metrics({"bloques": blocks})
         low_s, high_s = (20 * 60, 120 * 60) if sport == "Run" else (30 * 60, 300 * 60)
         if not low_s <= seconds <= high_s:
@@ -1124,11 +1210,32 @@ def _plan_system_prompt(zonas_atleta):
         "FORMATO DE SALIDA (JSON estricto, sin Markdown ni comentarios):\n"
         "{\"analisis_diario\":\"texto en español\",\"dias\":[{\"fecha\":\"YYYY-MM-DD\","
         "\"deporte\":\"Run | Ride\",\"titulo\":\"Nombre corto de la sesión\","
-        "\"descripcion_breve\":\"Objetivo técnico de la sesión\",\"bloques\":["
+        "\"descripcion_breve\":\"Objetivo técnico de la sesión\","
+        "\"descripcion_editor\":\"Calentamiento\\n-20m Z1\\n\\nIntensidad 3x\\n-12m al 200-233W\\n-6m Z1\\n\\nFondo\\n-120m Z2\","
+        "\"bloques\":["
         "{\"fase\":\"Warmup | Main | Cooldown\",\"repeticiones\":1,"
         "\"trabajo_min\":10,\"trabajo_seg\":0,\"intensidad_pct\":65,"
         "\"descanso_min\":0,\"descanso_seg\":0,\"descanso_pct\":0}]}]}\n"
-        "Toda la estructura del entrenamiento debe ir en bloques numéricos.\n\n"
+        "REGLAS OBLIGATORIAS DE descripcion_editor:\n"
+        "- Genera la descripción completa de cada entrenamiento en español.\n"
+        "- Cada bloque debe estar separado del siguiente por UNA línea en blanco.\n"
+        "- Cada bloque comienza con su cabecera en una línea independiente.\n"
+        "- Las repeticiones van SIEMPRE en la cabecera: Intensidad 3x, Series 5x, etc.\n"
+        "- PROHIBIDO escribir multiplicadores en líneas independientes.\n"
+        "- Cada paso comienza con guion pegado al número: -20m Z1.\n"
+        "- Nunca escribas espacios entre el guion y la duración.\n"
+        "- Ride: utiliza exclusivamente zonas reales o rangos exactos de vatios "
+        "calculados con las zonasAtleta recibidas. Ejemplo: -12m al 200-233W.\n"
+        "- Run: utiliza zonas reales de pulso, rangos bpm o ritmos min/km "
+        "calculados con las zonasAtleta recibidas.\n"
+        "- No utilices porcentajes FTP, porcentajes LTHR ni intensidades inventadas.\n"
+        "- No inventes umbrales ni zonas si faltan datos.\n"
+        "- El descanso de las repeticiones debe aparecer como otro paso "
+        "dentro del mismo bloque.\n"
+        "- No utilices viñetas, explicaciones, comentarios ni texto fuera de los bloques.\n"
+        "- Las cabeceras deben ser descriptivas: Calentamiento, Intensidad 3x, "
+        "Series 5x, Fondo o Vuelta a la calma.\n"
+        "- descripcion_editor debe contener exclusivamente los bloques de entrenamiento.\n"
         "REGLAS DE LOS BLOQUES:\n"
         "- Cada sesión tiene Warmup, Main y Cooldown, en ese orden.\n"
         "- Repeticiones > 1 únicamente en Main.\n"
@@ -1373,6 +1480,12 @@ def sync_weekly_plan(plan, today, week_start=None):
             structured = bool(description)
             if not description:  # respaldo matemático: plantilla clásica por zonas
                 description = workout_description({**session, "_date": day}, week.get("tipo", "estandar"))
+            if structured:
+                description = clean_intervals_description(
+                    description,
+                    "Run" if sport == "C" else "Ride",
+                    validate=True
+                )
             if "[AutoPlan]" not in description:
                 description = description.rstrip() + "\n\n[AutoPlan]\n"
             payload = {
