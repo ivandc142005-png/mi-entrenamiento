@@ -41,6 +41,115 @@ def api_request(path, method="GET", payload=None):
 def api(path):
     return api_request(path, "GET")
 
+def fetch_athlete_zones(athlete_id, auth_header):
+    """Obtiene umbrales y zonas reales de Ride y Run desde intervals.icu."""
+    url = f"{BASE}/athlete/{urllib.parse.quote(str(athlete_id))}"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": auth_header,
+            "Accept": "application/json",
+            "User-Agent": "training-dashboard-github-actions/1.0"
+        },
+        method="GET"
+    )
+
+    with urllib.request.urlopen(request, timeout=60) as response:
+        athlete = json.loads(response.read().decode("utf-8"))
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {str(k): clean(v) for k, v in value.items()
+                    if v is not None}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        return value
+
+    def normalized_key(value):
+        return re.sub(r"[^a-z0-9]", "", str(value).lower())
+
+    def find_value(obj, aliases):
+        wanted = {normalized_key(x) for x in aliases}
+        if isinstance(obj, dict):
+            for key, value in obj.items():
+                if normalized_key(key) in wanted and value is not None:
+                    return value
+            for value in obj.values():
+                found = find_value(value, aliases)
+                if found is not None:
+                    return found
+        elif isinstance(obj, list):
+            for value in obj:
+                found = find_value(value, aliases)
+                if found is not None:
+                    return found
+        return None
+
+    settings = athlete.get("sportSettings") or []
+    if isinstance(settings, dict):
+        settings = [settings]
+
+    result = {}
+
+    for sport in ("Ride", "Run"):
+        aliases = {
+            "Ride": ("ride", "cycling", "bike"),
+            "Run": ("run", "running")
+        }[sport]
+
+        selected = []
+        for setting in settings:
+            if not isinstance(setting, dict):
+                continue
+
+            sport_name = normalized_key(
+                setting.get("type") or setting.get("sport")
+                or setting.get("sportType") or setting.get("name")
+                or setting.get("sport_type") or ""
+            )
+
+            if sport_name in aliases:
+                selected.append(setting)
+
+        if not selected:
+            continue
+
+        raw = selected[-1]
+
+        result[sport] = {
+            "ftp_W": find_value(raw, (
+                "ftp", "ftpWatts", "functionalThresholdPower"
+            )),
+            "lthr_bpm": find_value(raw, (
+                "lthr", "thresholdHR", "thresholdHeartrate",
+                "lactateThresholdHeartRate"
+            )),
+            "max_hr_bpm": find_value(raw, (
+                "maxHR", "maxHr", "maxHeartrate", "maximumHeartRate"
+            )),
+            "power_zones": find_value(raw, (
+                "powerZones", "power_zones", "zonesPower"
+            )),
+            "hr_zones": find_value(raw, (
+                "hrZones", "heartRateZones", "heartrateZones",
+                "heart_rate_zones"
+            )),
+            "pace_zones": find_value(raw, (
+                "paceZones", "pace_zones", "zonesPace"
+            )),
+            "sportSettings": clean(raw)
+        }
+
+        result[sport] = clean(result[sport])
+
+    return {
+        "atleta": str(athlete_id),
+        "Ride": result.get("Ride"),
+        "Run": result.get("Run")
+    }
+
 def number(obj, *keys, default=None):
     for key in keys:
         v = obj.get(key) if isinstance(obj, dict) else None
@@ -413,9 +522,6 @@ TRAINER_PROFILE = """FICHA ENTRENADOR (Iván, 73 kg, Badajoz / pueblo)
   * Test específico gravel 60-70 km: sábado 13 feb 2027.
   * Tapering: desde el 22 feb 2027.
 - Hitos y marcas: Media maratón en 1:54:41 (173 bpm medios). Mejor bici: 94 km / +870 m en 4 h. Series 5x800m a 3:48/km.
-- FTP actual: 232 W (test reciente de 244 W x 0.95).
-- Zonas de Pulso (Carrera): Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184. (Marcador de referencia: rodaje Z2 a ~6:07/km con ~144 bpm).
-- Zonas en Bici (Potencia + Pulso): Z2 = 150-165 W (pulso 138-143 bpm). Tirada larga Z2 domingo = 145-160 W (pulso máx 145 bpm).
 - Reposo normal: 47-49 bpm. REGLA CRÍTICA: Si el pulso en reposo supera 52 bpm dos mañanas seguidas, eliminar toda calidad.
 - Estructura semanal fija:
   * Gimnasio (4 días: lunes, martes, miércoles pierna, viernes; jueves sin gym) -> lo gestiona el atleta, NO crear workouts de gym.
@@ -998,57 +1104,58 @@ def _fallback_daily_analysis(wellness_detail, today, reason):
         "Mantén los días suaves realmente suaves y no añadas intensidad ni volumen por iniciativa propia."
     )
 
-def _plan_system_prompt():
+def _plan_system_prompt(zonas_atleta):
     return (
-        "Eres el entrenador personal de Iván. Actúa con criterio deportivo conservador, basa tus "
-        "decisiones exclusivamente en los datos recibidos y prioriza la continuidad y la recuperación. "
-        "No inventes datos, no prescribas gimnasio y no conviertas los días suaves en moderados.\n\n"
+        "Eres el entrenador personal de Iván. Actúa con criterio deportivo "
+        "conservador, basa tus decisiones exclusivamente en los datos recibidos "
+        "y prioriza la continuidad y la recuperación. "
+        "No inventes datos, no prescribas gimnasio y no conviertas los días suaves "
+        "en moderados.\n\n"
         + TRAINER_PROFILE
-        + "\nTAREA: diseña las sesiones de la SEMANA OBJETIVO indicada en 'semana_objetivo' (usa exactamente "
-        "esas fechas). Apóyate en las etiquetas del Coach IA de los últimos 7 días (fatiga, cumplimiento), "
-        "en el wellness de 14 días y en el volumen/carga de las últimas 4 semanas para dimensionar "
-        "volumen e intensidad (progresión prudente, como máximo +10 % de volumen semanal).\n\n"
-        "FORMATO DE SALIDA (JSON estricto, sin Markdown ni comentarios, solo estas claves):\n"
+        + "\nUMBRALES Y ZONAS REALES DEL ATLETA (intervals.icu):\n"
+        + json.dumps(zonas_atleta, ensure_ascii=False)
+        + "\nUtiliza exclusivamente estos umbrales y zonas para calcular "
+        "las intensidades. No sustituyas valores ausentes por valores supuestos.\n\n"
+        "TAREA: diseña las sesiones de la SEMANA OBJETIVO indicada en "
+        "'semana_objetivo' (usa exactamente esas fechas). Apóyate en las "
+        "etiquetas del Coach IA de los últimos 7 días, en el wellness de "
+        "14 días y en el volumen/carga de las últimas 4 semanas. "
+        "Progresión prudente, como máximo +10 % de volumen semanal.\n\n"
+        "FORMATO DE SALIDA (JSON estricto, sin Markdown ni comentarios):\n"
         "{\"analisis_diario\":\"texto en español\",\"dias\":[{\"fecha\":\"YYYY-MM-DD\","
         "\"deporte\":\"Run | Ride\",\"titulo\":\"Nombre corto de la sesión\","
-        "\"descripcion_breve\":\"Objetivo técnico de la sesión\",\"bloques\":[{\"fase\":\"Warmup | Main | Cooldown\","
-        "\"repeticiones\":1,\"trabajo_min\":10,\"trabajo_seg\":0,\"intensidad_pct\":65,"
-        "\"descanso_min\":0,\"descanso_seg\":0,\"descanso_pct\":55}]}]}\n"
-        "NO devuelvas texto libre de entrenamiento: toda la estructura va en 'bloques' con números enteros.\n\n"
+        "\"descripcion_breve\":\"Objetivo técnico de la sesión\",\"bloques\":["
+        "{\"fase\":\"Warmup | Main | Cooldown\",\"repeticiones\":1,"
+        "\"trabajo_min\":10,\"trabajo_seg\":0,\"intensidad_pct\":65,"
+        "\"descanso_min\":0,\"descanso_seg\":0,\"descanso_pct\":0}]}]}\n"
+        "Toda la estructura del entrenamiento debe ir en bloques numéricos.\n\n"
         "REGLAS DE LOS BLOQUES:\n"
-        "- Cada sesión tiene, en este orden, al menos un bloque Warmup, uno Main y uno Cooldown.\n"
-        "- 'repeticiones' > 1 solo en bloques Main. En ese caso trabajo_* es el intervalo de trabajo y "
-        "descanso_* / descanso_pct la recuperación entre repeticiones. Con repeticiones = 1 pon descanso_min = 0, "
-        "descanso_seg = 0 y descanso_pct = 0.\n"
-        "- trabajo_min son minutos enteros y trabajo_seg segundos sueltos (0-59). Para 30 s: trabajo_min = 0, "
-        "trabajo_seg = 30. Para 1 min 30 s: trabajo_min = 1, trabajo_seg = 30.\n"
-        "- Run: intensidad_pct y descanso_pct son porcentaje del pulso umbral LTHR = 172 bpm. Equivalencias: "
-        "Z1 <73 %, Z2 73-89 % (rodaje aeróbico ~78-84 %), Z3 90-98 %, Z4 99-107 %, Z5 >107 %. "
-        "Warmup/Cooldown entre 60 y 70 %.\n"
-        "- Ride: intensidad_pct y descanso_pct son porcentaje del FTP = 232 W. Equivalencias: Z1 <55 %, "
-        "Z2 65-71 % (150-165 W), tempo 76-87 %, sweet spot 88-94 %, umbral 95-105 %. "
-        "Warmup/Cooldown entre 50 y 65 %; descansos entre repeticiones 50-60 %.\n\n"
+        "- Cada sesión tiene Warmup, Main y Cooldown, en ese orden.\n"
+        "- Repeticiones > 1 únicamente en Main.\n"
+        "- Los porcentajes de Run se calculan respecto al LTHR real de Run.\n"
+        "- Los porcentajes de Ride se calculan respecto al FTP real de Ride.\n"
+        "- Respeta las zonas reales recibidas y sus límites.\n"
+        "- No inventes FTP, LTHR, FC máxima ni límites de zonas.\n"
+        "- Si faltan umbrales, no simules equivalencias fisiológicas.\n"
+        "- Warmup y Cooldown deben ser suaves.\n\n"
         "REGLAS DE LA SEMANA:\n"
-        "- Solo estas sesiones, una por día como máximo: martes Run (calidad variada: series, cambios de ritmo "
-        "o tempo, no solo Z2), jueves Run (rodaje aeróbico continuo, Main por debajo del 90 % LTHR), "
-        "viernes y/o sábado Ride (calidad o gravel técnico según fatiga; al menos una de las dos) y domingo Ride "
-        "(tirada larga estricta en Z2).\n"
-        "- Domingo: un único bloque Main con repeticiones = 1 y intensidad_pct entre 63 y 69 (145-160 W). "
-        "En descripcion_breve incluye literalmente 'pulso techo <145 bpm' y '60 g CH/h'.\n"
-        "- Se considera día duro un Run con Main >= 90 % LTHR o un Ride con Main > 71 % FTP. "
-        "Máximo dos días duros en toda la semana y no encadenes sesiones exigentes si los datos aconsejan prudencia.\n"
-        "- Si semana_objetivo.fase es Descarga o tipo_semana_sugerido es descarga: ningún día duro y "
-        "reduce el volumen un 35-45 % respecto a las últimas semanas.\n"
-        "- Si el pulso en reposo ha superado 52 bpm dos mañanas consecutivas: elimina toda calidad "
-        "(ningún día duro).\n"
-        "- Recovery Score >= 50 % es recuperación válida (verde): permite entrenar con normalidad. Solo "
-        "adapta la carga cuando el Recovery Score sea inferior al 50 % o el pulso en reposo supere 52 bpm "
-        "dos mañanas consecutivas. No interpretes un Recovery Score del 50 % como fatiga.\n"
-        "- Duraciones totales: Run entre 20 y 120 min; Ride entre 30 y 300 min.\n"
-        "- descripcion_breve: 1-2 frases en español con el objetivo técnico de la sesión.\n"
-        "- analisis_diario: cruza sueño, VFC, pulso en reposo, CTL/ATL/Form, las etiquetas del Coach IA y la "
-        "carga de las actividades recientes; señala limitaciones por datos ausentes; recuerda controlar "
-        "vatios/ritmo. Termina con una recomendación inequívoca: Apretar, Adaptar o Descansar.\n"
+        "- Martes Run: calidad variada (series, cambios de ritmo o tempo).\n"
+        "- Jueves Run: rodaje aeróbico continuo.\n"
+        "- Viernes y/o sábado Ride: calidad (series, cambios de ritmo o tempo).\n"
+        "- Domingo Ride: tirada larga estricta en Z2.\n"
+        "- Domingo: un único bloque Main, sin repeticiones, "
+        "respetando la Z2 real. En descripcion_breve incluye "
+        "literalmente 'pulso techo <145 bpm' y '60 g CH/h'.\n"
+        "- Máximo dos días duros por semana.\n"
+        "- En descarga: ningún día duro y reducción del volumen del 35-45 %.\n"
+        "- Si el pulso en reposo supera 52 bpm dos mañanas consecutivas: "
+        "elimina toda calidad.\n"
+        "- Recovery Score >= 50 % es recuperación válida.\n"
+        "- Duraciones: Run entre 20 y 120 min; Ride entre 30 y 300 min.\n"
+        "- descripcion_breve: 1-2 frases en español.\n"
+        "- analisis_diario: cruza sueño, VFC, pulso en reposo, CTL/ATL/Form, "
+        "etiquetas Coach IA y carga reciente. Termina con Apretar, Adaptar "
+        "o Descansar.\n"
     )
 
 
@@ -1066,73 +1173,132 @@ def _plan_user_text(context, previous_error=None):
     return text
 
 
-def generate_gemini_coach_plan(activities, wellness_detail, today, fallback_plan,
-                               extra_context=None, act_rows=None):
-    """Paso 1: Gemini devuelve bloques estructurados para la SEMANA SIGUIENTE.
+def generate_gemini_coach_plan(
+    activities, wellness_detail, today, fallback_plan,
+    extra_context=None, act_rows=None, zonas_atleta=None
+):
+    """Genera y valida el plan de la semana siguiente con las zonas reales."""
 
-    La respuesta se valida de forma estricta; ante un JSON inválido se reintenta una vez
-    indicando el motivo y, si vuelve a fallar, se devuelve el plan matemático de respaldo.
-    """
     target_monday = _plan_target_monday(today)
-    week = next((w for w in fallback_plan.get("semanas", []) if w.get("inicio") == target_monday.isoformat()), None)
+    week = next(
+        (w for w in fallback_plan.get("semanas", [])
+         if w.get("inicio") == target_monday.isoformat()),
+        None
+    )
+
     if not GEMINI_API_KEY:
-        print("Aviso: GEMINI_API_KEY no configurada; se utiliza el plan matemático.", file=sys.stderr)
-        fallback_plan["origen_planificacion"] = "Respaldo matemático (GEMINI_API_KEY ausente)"
+        fallback_plan["origen_planificacion"] = (
+            "Respaldo matemático (GEMINI_API_KEY ausente)"
+        )
         fallback_plan["analisis_diario"] = _fallback_daily_analysis(
             wellness_detail, today, "GEMINI_API_KEY ausente"
         )
         return fallback_plan
+
     if week is None:
-        raise RuntimeError(f"El plan base no contiene la semana que empieza el {target_monday}.")
+        raise RuntimeError(
+            f"No existe la semana que empieza el {target_monday}."
+        )
+
     try:
-        context = _recent_coach_context(activities, wellness_detail, today)
+        context = _recent_coach_context(
+            activities, wellness_detail, today
+        )
+
         if extra_context:
             context.update(extra_context)
-        context["resumenes_coach_ia_ultimos_7_dias"] = _coach_tags_last_7_days(act_rows, today)
-        context["umbrales_atleta"] = {"peso_kg": 73, "FTP_W": PLAN_FTP_W, "LTHR_bpm": LTHR}
+
+        context["resumenes_coach_ia_ultimos_7_dias"] = (
+            _coach_tags_last_7_days(act_rows, today)
+        )
+
+        context["zonasAtleta"] = zonas_atleta or {}
+
         context["semana_objetivo"] = {
             "inicio": target_monday.isoformat(),
             "fin": (target_monday + datetime.timedelta(days=6)).isoformat(),
             "fase": _season_phase(target_monday),
             "tipo_semana_sugerido": week.get("tipo"),
-            "motivo_tipo_semana": re.sub(r"\s*La semana siguiente es provisional[^.]*\.", "",
-                                         safe_text(week.get("motivo"))).strip(),
+            "motivo_tipo_semana": safe_text(week.get("motivo")),
             "fechas": {
-                "martes_Run_calidad": (target_monday + datetime.timedelta(days=1)).isoformat(),
-                "jueves_Run_rodaje": (target_monday + datetime.timedelta(days=3)).isoformat(),
-                "viernes_Ride": (target_monday + datetime.timedelta(days=4)).isoformat(),
-                "sabado_Ride": (target_monday + datetime.timedelta(days=5)).isoformat(),
-                "domingo_Ride_tirada_larga_Z2": (target_monday + datetime.timedelta(days=6)).isoformat(),
-            },
+                "martes_Run_calidad": (
+                    target_monday + datetime.timedelta(days=1)
+                ).isoformat(),
+                "jueves_Run_rodaje": (
+                    target_monday + datetime.timedelta(days=3)
+                ).isoformat(),
+                "viernes_Ride": (
+                    target_monday + datetime.timedelta(days=4)
+                ).isoformat(),
+                "sabado_Ride": (
+                    target_monday + datetime.timedelta(days=5)
+                ).isoformat(),
+                "domingo_Ride_tirada_larga_Z2": (
+                    target_monday + datetime.timedelta(days=6)
+                ).isoformat()
+            }
         }
+
     except Exception as exc:
-        fallback_plan["origen_planificacion"] = f"Respaldo matemático (falló la recopilación para Gemini: {type(exc).__name__})"
-        fallback_plan["analisis_diario"] = _fallback_daily_analysis(wellness_detail, today, type(exc).__name__)
-        print(f"Aviso: no se pudo preparar el contexto Gemini ({exc}); se usa el plan matemático.", file=sys.stderr)
+        fallback_plan["origen_planificacion"] = (
+            f"Respaldo matemático (falló contexto Gemini: {type(exc).__name__})"
+        )
+        fallback_plan["analisis_diario"] = _fallback_daily_analysis(
+            wellness_detail, today, type(exc).__name__
+        )
+        print(f"Aviso: contexto Gemini: {exc}", file=sys.stderr)
         return fallback_plan
 
-    system_prompt = _plan_system_prompt()
+    system_prompt = _plan_system_prompt(zonas_atleta or {})
     previous_error = None
     last_error = None
+
     for attempt in (1, 2):
         try:
-            raw = _gemini_request(system_prompt, _plan_user_text(context, previous_error), PLAN_RESPONSE_SCHEMA)
-            analysis, sessions = _validate_gemini_plan(raw, target_monday, context)
+            raw = _gemini_request(
+                system_prompt,
+                _plan_user_text(context, previous_error),
+                PLAN_RESPONSE_SCHEMA
+            )
+
+            analysis, sessions = _validate_gemini_plan(
+                raw, target_monday, context
+            )
+
             if not analysis:
-                analysis = _fallback_daily_analysis(wellness_detail, today, "Gemini no incluyó análisis")
-            return _apply_gemini_to_week(fallback_plan, analysis, sessions, target_monday)
-        except (ValueError, KeyError, TypeError) as exc:      # JSON o reglas inválidas: reintento guiado
+                analysis = _fallback_daily_analysis(
+                    wellness_detail, today,
+                    "Gemini no incluyó análisis"
+                )
+
+            return _apply_gemini_to_week(
+                fallback_plan, analysis, sessions, target_monday
+            )
+
+        except (ValueError, KeyError, TypeError) as exc:
             last_error = exc
             previous_error = str(exc)
-            print(f"Aviso: plan Gemini rechazado en el intento {attempt}/2 ({exc}).", file=sys.stderr)
-        except Exception as exc:                              # red, cuota, clave...: sin reintento
+            print(
+                f"Aviso: plan Gemini rechazado {attempt}/2 ({exc}).",
+                file=sys.stderr
+            )
+
+        except Exception as exc:
             last_error = exc
             break
-    print(f"Aviso: Gemini no disponible o respuesta inválida ({last_error}); se usa el plan matemático.", file=sys.stderr)
-    fallback_plan["origen_planificacion"] = f"Respaldo matemático (Gemini falló: {type(last_error).__name__})"
+
+    print(
+        f"Aviso: Gemini no disponible ({last_error}); se usa respaldo.",
+        file=sys.stderr
+    )
+
+    fallback_plan["origen_planificacion"] = (
+        f"Respaldo matemático (Gemini falló: {type(last_error).__name__})"
+    )
     fallback_plan["analisis_diario"] = _fallback_daily_analysis(
         wellness_detail, today, type(last_error).__name__
     )
+
     return fallback_plan
 
 
@@ -1244,6 +1410,158 @@ def sync_weekly_plan(plan, today, week_start=None):
         + "; solo Run/Ride."
     )
     return {"created": created, "updated": 0, "deleted": deleted, "errors": errors}
+
+
+def build_plan_from_interval_events(base_plan, today):
+    """
+    Construye planSemanal exclusivamente desde WORKOUT reales
+    de intervals.icu: semana actual y semana siguiente.
+    """
+
+    monday = today - datetime.timedelta(days=today.weekday())
+    last_day = monday + datetime.timedelta(days=13)
+
+    query = urllib.parse.urlencode({
+        "oldest": monday.isoformat(),
+        "newest": last_day.isoformat(),
+        "category": "WORKOUT"
+    })
+
+    events = api(f"/athlete/{ATHLETE}/events?{query}")
+
+    if not isinstance(events, list):
+        raise RuntimeError(
+            "No se pudieron descargar los eventos de intervals.icu."
+        )
+
+    result = json.loads(json.dumps(base_plan, ensure_ascii=False))
+
+    # Dos semanas: actual y siguiente.
+    weeks = {
+        (monday + datetime.timedelta(days=offset)).isoformat(): {
+            "inicio": (monday + datetime.timedelta(days=offset)).isoformat(),
+            "fin": (
+                monday + datetime.timedelta(days=offset + 6)
+            ).isoformat(),
+            "dias": {}
+        }
+        for offset in (0, 7)
+    }
+
+    # Conservamos los metadatos de las semanas, pero eliminamos
+    # completamente las sesiones de las plantillas locales.
+    for week in result.get("semanas", []):
+        if week.get("inicio") in weeks:
+            week["dias"] = {}
+
+    for event in events:
+        if safe_text(event.get("category")).upper() != "WORKOUT":
+            continue
+
+        event_type = safe_text(event.get("type"))
+
+        if event_type in ("Run", "TrailRun", "VirtualRun"):
+            sport = "C"
+        elif event_type in (
+            "Ride", "VirtualRide", "GravelRide",
+            "MountainBikeRide", "EBikeRide", "IndoorRide"
+        ):
+            sport = "B"
+        else:
+            continue
+
+        day = safe_text(
+            event.get("start_date_local") or event.get("start_date")
+        )[:10]
+
+        if not day:
+            continue
+
+        event_date = datetime.date.fromisoformat(day)
+        week_monday = (
+            event_date
+            - datetime.timedelta(days=event_date.weekday())
+        ).isoformat()
+
+        if week_monday not in weeks:
+            continue
+
+        if event.get("id") is None:
+            raise RuntimeError(
+                f"WORKOUT sin ID en intervals.icu: {day}"
+            )
+
+        # Recuperamos siempre el detalle real, no solo el resumen.
+        detail = api(
+            f"/athlete/{ATHLETE}/events/"
+            f"{urllib.parse.quote(str(event['id']))}"
+        )
+
+        if not isinstance(detail, dict):
+            raise RuntimeError(
+                f"No se pudo ampliar el WORKOUT {event['id']}."
+            )
+
+        description = safe_text(detail.get("description"))
+        workout_doc = detail.get("workout_doc")
+
+        blocks, block_seconds, estimated_load = (
+            parse_workout_structure(description)
+        )
+
+        duration_seconds_value = int(
+            number(
+                detail, "moving_time", "duration",
+                default=block_seconds
+            ) or block_seconds or 0
+        )
+
+        title = (
+            safe_text(detail.get("name"))
+            or (blocks[0]["titulo"] if blocks else "Entrenamiento")
+        )
+
+        session = {
+            "fecha": day,
+            "deporte": sport,
+            "clave": safe_text(detail.get("external_id")) or (
+                f"intervals-{detail['id']}"
+            ),
+            "titulo": title,
+            "duracionSeg": duration_seconds_value,
+            "duracion": (
+                f"{round(duration_seconds_value / 60)} min"
+                if duration_seconds_value else "—"
+            ),
+            "intensidad": "",
+            "descripcion": description,
+            "descripcion_editor": description,
+            "description": description,
+            "workout_doc": workout_doc,
+            "bloques": blocks,
+            "carga_estimada": estimated_load,
+            "carga": number(
+                detail, "icu_training_load", "training_load"
+            ),
+            "event_id": detail["id"],
+            "external_id": detail.get("external_id"),
+            "origen": "intervals.icu"
+        }
+
+        weeks[week_monday]["dias"].setdefault(day, []).append(session)
+
+    # Sustituimos los días de las dos semanas por los eventos reales.
+    for week in result.get("semanas", []):
+        week_start = week.get("inicio")
+        if week_start in weeks:
+            week["dias"] = weeks[week_start]["dias"]
+            week["origen"] = "intervals.icu"
+            week["provisional"] = False
+
+    result["origen_planificacion"] = "intervals.icu"
+    result["generado"] = today.isoformat()
+
+    return result
 
 def _js_value_end(source, start, key):
     """Devuelve el índice exclusivo del valor JS, admitiendo compuestos y escalares."""
@@ -1972,7 +2290,9 @@ def _coach_time_in_zones(values, bounds, labels, include_zero=False):
             for i in range(len(labels))}
 
 
-def _coach_activity_payload(activity, streams, wellness_row, description):
+def _coach_activity_payload(
+    activity, streams, wellness_row, description, zonas_atleta=None
+):
     kind = safe_text(activity.get("type"))
     seconds = int(number(activity, "moving_time", default=0) or 0)
     distance = number(activity, "distance")
@@ -1980,44 +2300,54 @@ def _coach_activity_payload(activity, streams, wellness_row, description):
     avg_hr = number(activity, "average_heartrate")
     max_hr = number(activity, "max_heartrate")
     avg_watts = number(activity, "average_watts")
-    np_watts = number(activity, "icu_weighted_avg_watts", "weighted_average_watts")
-    watts = (streams or {}).get("watts") or []
-    hr_stream = (streams or {}).get("heartrate") or []
+    np_watts = number(
+        activity, "icu_weighted_avg_watts", "weighted_average_watts"
+    )
+
     is_run = kind in ("Run", "TrailRun", "VirtualRun")
-    is_ride = kind in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide", "EBikeRide", "IndoorRide")
+    is_ride = kind in (
+        "Ride", "VirtualRide", "GravelRide",
+        "MountainBikeRide", "EBikeRide", "IndoorRide"
+    )
     is_gym = kind in ("WeightTraining", "Workout")
-    hr_bounds = [125, 155, 170, 185, float("inf")]
-    hr_labels = ["Z1 (<125)", "Z2 (125-154)", "Z3 (155-169)", "Z4 (170-184)", "Z5 (>184)"]
-    # Las zonas del dashboard se expresan como porcentajes de LTHR; se respetan
-    # los cortes explícitos del perfil para la carrera.
-    hr_zones = _coach_time_in_zones(hr_stream, hr_bounds, hr_labels) if hr_stream else None
-    power_zones = None
-    if is_ride and watts:
-        power_zones = _coach_time_in_zones(
-            watts, [0.55 * 232, 0.75 * 232, 0.90 * 232, 1.00 * 232, 1.05 * 232, 1.20 * 232, float("inf")],
-            ["Z1 (<55% FTP)", "Z2 (55-74%)", "Z3 (75-89%)", "Z4 (90-99%)",
-             "Z5 (100-104%)", "Z6 (105-119%)", "Z7 (>=120%)"],
-            include_zero=True
-        )
-    exercises = parse_gym_description(description) if is_gym else {}
-    pace_min_km = round(1000 / speed / 60, 2) if is_run and speed and speed > 0 else None
-    speed_kmh = round(speed * 3.6, 2) if speed and speed > 0 else None
+
+    zones = zonas_atleta or {}
+    sport_zones = (
+        zones.get("Run") if is_run
+        else zones.get("Ride") if is_ride
+        else None
+    )
+
+    pace_min_km = (
+        round(1000 / speed / 60, 2)
+        if is_run and speed and speed > 0 else None
+    )
+    speed_kmh = (
+        round(speed * 3.6, 2)
+        if speed and speed > 0 else None
+    )
+
     return {
         "fecha": date_of(activity),
         "deporte": kind,
         "nombre": safe_text(activity.get("name")) or "Actividad",
         "duracion_min": round(seconds / 60, 1) if seconds else None,
         "distancia_km": round(distance / 1000, 2) if distance is not None else None,
-        "desnivel_positivo_m": rounded(number(activity, "total_elevation_gain"), 0),
+        "desnivel_positivo_m": rounded(
+            number(activity, "total_elevation_gain"), 0
+        ),
         "potencia_media_W": rounded(avg_watts, 0),
         "potencia_normalizada_W": rounded(np_watts, 0),
         "velocidad_media_kmh": speed_kmh,
         "ritmo_min_km": pace_min_km,
         "FC_media_bpm": rounded(avg_hr, 0),
         "FC_maxima_bpm": rounded(max_hr, 0),
-        "tiempo_zonas_FC": hr_zones,
-        "tiempo_zonas_potencia": power_zones,
-        "gimnasio_ejercicios_series_pesos": exercises or None,
+        "tiempo_zonas_FC": None,
+        "tiempo_zonas_potencia": None,
+        "zonas_configuradas": sport_zones,
+        "gimnasio_ejercicios_series_pesos": (
+            parse_gym_description(description) if is_gym else None
+        ),
         "wellness_mismo_dia": ({
             "VFC_RMSSD_ms": wellness_row.get("hrv"),
             "FC_reposo_bpm": wellness_row.get("restingHR"),
@@ -2073,118 +2403,241 @@ def _wellness_7d_summary(wellness_detail, day):
     }
 
 
-def _generate_post_workout_comment(context):
+def _generate_post_workout_comment(context, zonas_atleta=None):
     if not GEMINI_API_KEY:
         raise RuntimeError("No está definida GEMINI_API_KEY.")
-    system_prompt = """Eres el entrenador personal de Iván. Analiza una sesión Run o Ride con criterio deportivo conservador.
-Devuelve exclusivamente JSON válido con exactamente estas claves:
-{"resumen":"2-3 párrafos breves en español","fatiga":"baja|media|alta","cumplimiento":85}
-El resumen debe valorar ejecución, ritmo/vatios respecto al objetivo planificado y recuperación. Usa los streams y tiempos en zonas; no inventes datos ausentes. Recovery Score >= 50% es verde/normal y no implica fatiga por sí solo. FTP 232 W, LTHR 172 bpm. Carrera Z1 <125, Z2 125-154, Z3 155-169, Z4 170-184, Z5 >184 bpm. Bici Z2 150-165 W; fondo largo 145-160 W y pulso <145 bpm."""
-    payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text":
-            "Devuelve el objeto JSON solicitado para esta sesión:\n" +
-            json.dumps(context, ensure_ascii=False, separators=(",", ":"))
-        }]}],
-        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 700}
-    }
-    request = urllib.request.Request(
-        GEMINI_URL, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY,
-                 "User-Agent": "training-dashboard-gemini/1.0"}, method="POST"
+
+    system_prompt = (
+        "Eres el entrenador personal de Iván. Analiza una sesión Run o Ride "
+        "con criterio deportivo conservador.\n"
+        "Devuelve exclusivamente JSON válido con exactamente estas claves:\n"
+        "{\"resumen\":\"2-3 párrafos breves en español\","
+        "\"fatiga\":\"baja|media|alta\",\"cumplimiento\":85}\n"
+        "Valora ejecución, ritmo/vatios respecto al objetivo planificado "
+        "y recuperación. Utiliza los streams y tiempos en zonas. "
+        "No inventes datos ausentes.\n"
+        "Recovery Score >= 50% es verde/normal.\n"
+        "ZONAS Y UMBRALES REALES DEL ATLETA:\n"
+        + json.dumps(zonas_atleta or {}, ensure_ascii=False)
+        + "\nUtiliza estos valores para interpretar la sesión. "
+        "No sustituyas los umbrales ausentes por valores fijos."
     )
+
+    context["zonasAtleta"] = zonas_atleta or {}
+
+    payload = {
+        "systemInstruction": {
+            "parts": [{"text": system_prompt}]
+        },
+        "contents": [{
+            "role": "user",
+            "parts": [{
+                "text": (
+                    "Devuelve el objeto JSON solicitado para esta sesión:\n"
+                    + json.dumps(
+                        context, ensure_ascii=False,
+                        separators=(",", ":")
+                    )
+                )
+            }]
+        }],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 700
+        }
+    }
+
+    request = urllib.request.Request(
+        GEMINI_URL,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_API_KEY,
+            "User-Agent": "training-dashboard-gemini/1.0"
+        },
+        method="POST"
+    )
+
     result = _gemini_urlopen(request)
     candidates = result.get("candidates") or []
-    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    raw = "".join(safe_text(part.get("text")) for part in parts if isinstance(part, dict)).strip()
+    parts = (
+        (candidates[0].get("content") or {}).get("parts") or []
+        if candidates else []
+    )
+
+    raw = "".join(
+        safe_text(part.get("text"))
+        for part in parts if isinstance(part, dict)
+    ).strip()
+
     if not raw:
         raise ValueError("Gemini devolvió una respuesta vacía.")
+
     coach = json.loads(raw)
-    if not isinstance(coach, dict) or set(coach) != {"resumen", "fatiga", "cumplimiento"}:
+
+    if not isinstance(coach, dict) or set(coach) != {
+        "resumen", "fatiga", "cumplimiento"
+    }:
         raise ValueError("JSON Coach IA: claves no válidas.")
+
     if not isinstance(coach["resumen"], str) or not coach["resumen"].strip():
         raise ValueError("JSON Coach IA: resumen vacío.")
+
     if coach["fatiga"] not in ("baja", "media", "alta"):
-        raise ValueError("JSON Coach IA: fatiga debe ser baja, media o alta.")
-    if isinstance(coach["cumplimiento"], bool) or not isinstance(coach["cumplimiento"], (int, float)):
-        raise ValueError("JSON Coach IA: cumplimiento debe ser numérico.")
-    if not 0 <= coach["cumplimiento"] <= 100:
-        raise ValueError("JSON Coach IA: cumplimiento fuera de 0-100.")
+        raise ValueError("JSON Coach IA: fatiga no válida.")
+
+    if (
+        isinstance(coach["cumplimiento"], bool)
+        or not isinstance(coach["cumplimiento"], (int, float))
+        or not 0 <= coach["cumplimiento"] <= 100
+    ):
+        raise ValueError("JSON Coach IA: cumplimiento no válido.")
+
     coach["cumplimiento"] = int(round(coach["cumplimiento"]))
     coach["resumen"] = coach["resumen"].strip()
+
     return coach
 
 
-def generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                                   coach_streams, wellness_detail, today, saved_plan):
-    """Analiza Run/Ride recientes sin [Coach IA]; WeightTraining queda excluido."""
-    wellness_by_date = {row.get("date"): row for row in wellness_detail if row.get("date")}
+def generate_post_workout_comments(
+    activities, activity_rows_by_id, coach_streams,
+    wellness_detail, today, saved_plan, zonas_atleta=None
+):
+    """Analiza Run/Ride recientes utilizando las zonas reales del atleta."""
+
+    wellness_by_date = {
+        row.get("date"): row
+        for row in wellness_detail if row.get("date")
+    }
+
     cutoff = (today - datetime.timedelta(days=2)).isoformat()
     analysed = skipped = 0
+
     for activity in activities:
         day = date_of(activity)
+
         if not day or day < cutoff or day > today.isoformat():
             continue
+
         kind = safe_text(activity.get("type"))
-        if kind not in ("Ride", "VirtualRide", "GravelRide", "MountainBikeRide",
-                        "EBikeRide", "IndoorRide", "Run", "TrailRun", "VirtualRun"):
+
+        if kind not in (
+            "Ride", "VirtualRide", "GravelRide", "MountainBikeRide",
+            "EBikeRide", "IndoorRide", "Run", "TrailRun", "VirtualRun"
+        ):
             continue
+
         activity_id = activity.get("id")
         if activity_id is None:
             continue
+
         activity_id = str(activity_id)
+
         try:
             detail = api(f"/activity/{urllib.parse.quote(activity_id)}")
-            merged = {**activity, **detail} if isinstance(detail, dict) else activity
+            merged = (
+                {**activity, **detail}
+                if isinstance(detail, dict) else activity
+            )
         except Exception as exc:
-            print(f"Aviso: no se pudo leer el detalle de {activity_id}: {exc}", file=sys.stderr)
+            print(
+                f"Aviso: no se pudo leer actividad {activity_id}: {exc}",
+                file=sys.stderr
+            )
             merged = activity
-        description = safe_text(merged.get("description") or merged.get("icu_athlete_notes")
-                                or merged.get("athlete_notes") or merged.get("notes"))
+
+        description = safe_text(
+            merged.get("description")
+            or merged.get("icu_athlete_notes")
+            or merged.get("athlete_notes")
+            or merged.get("notes")
+        )
+
         if re.search(r"\[Coach IA\]", description, re.I):
             skipped += 1
             continue
+
         try:
             planned = _planned_session_for_day(saved_plan, day, kind)
             raw_streams = coach_streams.get(activity_id, {})
+
             session_data = _coach_activity_payload(
-                merged, raw_streams, wellness_by_date.get(day), description
+            merged, raw_streams, wellness_by_date.get(day),
+            description, zonas_atleta
             )
-            # Muestras de los streams originales cada 15 s: suficientes para valorar
-            # ritmo/vatios y zonas sin enviar cientos de miles de puntos a Gemini.
+
             session_data["streams_brutos_muestreados_15s"] = {
                 key: sample(raw_streams.get(key) or [])
-                for key in ("time", "watts", "heartrate", "velocity_smooth", "cadence", "distance")
+                for key in (
+                    "time", "watts", "heartrate",
+                    "velocity_smooth", "cadence", "distance"
+                )
                 if raw_streams.get(key)
             }
+
             session_data["descripcion_original"] = description or None
+
             context = {
                 "sesion_real": session_data,
                 "objetivo_planificado": planned,
                 "wellness_media_ultimos_7_dias": _wellness_7d_summary(
-                    wellness_detail, datetime.date.fromisoformat(day)
+                    wellness_detail,
+                    datetime.date.fromisoformat(day)
                 ),
-                "contexto": {"atleta": "Iván", "peso_kg": 73, "FTP_W": 232, "LTHR_bpm": 172,
-                             "recovery_score_desde_50": "verde/normal"}
+                "contexto": {
+                    "atleta": "Iván",
+                    "peso_kg": 73,
+                    "recovery_score_desde_50": "verde/normal"
+                },
+                "zonasAtleta": zonas_atleta or {}
             }
-            coach = _generate_post_workout_comment(context)
-            block = (f"🤖 [Coach IA] (Cumplimiento: {coach['cumplimiento']}% | "
-                     f"Fatiga: {coach['fatiga']}):\n{coach['resumen']}")
-            updated_description = (description.rstrip() + "\n\n" if description.strip() else "") + block
-            api_request(f"/activity/{urllib.parse.quote(activity_id)}", "PUT",
-                        {"description": updated_description})
+
+            coach = _generate_post_workout_comment(
+                context, zonas_atleta
+            )
+
+            block = (
+                f"🤖 [Coach IA] (Cumplimiento: "
+                f"{coach['cumplimiento']}% | "
+                f"Fatiga: {coach['fatiga']}):\n"
+                f"{coach['resumen']}"
+            )
+
+            updated_description = (
+                description.rstrip() + "\n\n"
+                if description.strip() else ""
+            ) + block
+
+            api_request(
+                f"/activity/{urllib.parse.quote(activity_id)}",
+                "PUT",
+                {"description": updated_description}
+            )
+
             row = activity_rows_by_id.get(activity_id)
+
             if row is not None:
-                # `act` es un array de columnas en el dashboard actual: se conserva
-                # íntegro su esquema y se añade el objeto completo como columna 18.
                 while len(row) <= 17:
                     row.append(None)
                 row[17] = coach
-            notes[f"{day}|{safe_text(merged.get('name')) or 'Actividad'}"] = updated_description
+
+            notes[
+                f"{day}|{safe_text(merged.get('name')) or 'Actividad'}"
+            ] = updated_description
+
             analysed += 1
+
         except Exception as exc:
-            print(f"Aviso: no se pudo generar/guardar Coach IA para {activity_id}: {exc}", file=sys.stderr)
-    print(f"Coach IA: {analysed} sesiones analizadas; {skipped} ya tenían [Coach IA].")
+            print(
+                f"Aviso: no se pudo guardar Coach IA para "
+                f"{activity_id}: {exc}",
+                file=sys.stderr
+            )
+
+    print(
+        f"Coach IA: {analysed} sesiones analizadas; "
+        f"{skipped} ya tenían [Coach IA]."
+    )
 
 
 def _weekly_plan_context_from_saved_data(activities, act_rows, today):
@@ -2213,54 +2666,93 @@ def _weekly_plan_context_from_saved_data(activities, act_rows, today):
 
 
 # --- MODO DE EJECUCIÓN ---
-_FORCE_PLAN = ("--plan" in sys.argv[1:] or
-               os.environ.get("GENERAR_PLAN", "").strip().lower() in ("1", "true", "yes", "si"))
-PLAN_MODE = _FORCE_PLAN or (_local_now.weekday() == 6 and
-                            (_local_now.hour, _local_now.minute) >= (20, 0))
+_FORCE_PLAN = (
+    "--plan" in sys.argv[1:]
+    or os.environ.get("GENERAR_PLAN", "").strip().lower()
+    in ("1", "true", "yes", "si")
+)
 
-# El plan persistido se carga antes de procesar sesiones: el modo diario nunca lo reemplaza.
-_existing_source = DATA_FILE.read_text(encoding="utf-8") if DATA_FILE.exists() else ""
-_saved_plan = _read_js_value_property(_existing_source, "planSemanal")
+PLAN_MODE = _FORCE_PLAN or (
+    _local_now.weekday() == 6
+    and (_local_now.hour, _local_now.minute) >= (20, 0)
+)
+
+# Umbrales reales del atleta.
+zonas_atleta = fetch_athlete_zones(ATHLETE, AUTH)
+
+_existing_source = (
+    DATA_FILE.read_text(encoding="utf-8")
+    if DATA_FILE.exists() else ""
+)
+
 _old_act_rows = _read_js_array_property(_existing_source, "act")
+
 _old_coach_by_id = {
-    str(r[16]): r[17] for r in _old_act_rows
-    if isinstance(r, list) and len(r) > 17 and r[16] is not None and isinstance(r[17], dict)
+    str(r[16]): r[17]
+    for r in _old_act_rows
+    if isinstance(r, list)
+    and len(r) > 17
+    and r[16] is not None
+    and isinstance(r[17], dict)
 }
+
 for _activity_id, _row in activity_rows_by_id.items():
     if _activity_id in _old_coach_by_id:
         while len(_row) <= 17:
             _row.append(None)
         _row[17] = _old_coach_by_id[_activity_id]
-_saved_plan_loaded = isinstance(_saved_plan, dict)
-if not isinstance(_saved_plan, dict):
-    _saved_plan = build_weekly_plan([], now)
 
+# Estructura base de las dos semanas.
+plan_semanal = build_weekly_plan(wellness_rows, now)
 
-# El modo normal solo consume el plan guardado; no lo regenera ni toca eventos [AutoPlan].
 if PLAN_MODE:
-    plan_semanal = build_weekly_plan(wellness_rows, now)
-    plan_context = _weekly_plan_context_from_saved_data(activities, act_rows, now)
-    plan_context.update(_recent_coach_context(activities, wellness_detail, now))
+    plan_context = _training_volume_4_weeks(activities, now)
+
+    # Gemini genera la semana siguiente usando las zonas reales.
     plan_semanal = generate_gemini_coach_plan(
-        activities, wellness_detail, now, plan_semanal, extra_context=plan_context, act_rows=act_rows
+        activities,
+        wellness_detail,
+        now,
+        plan_semanal,
+        extra_context=plan_context,
+        act_rows=act_rows,
+        zonas_atleta=zonas_atleta
     )
+
+    # Publicación de los eventos [AutoPlan] en intervals.icu.
     _target_monday = _plan_target_monday(now)
-    if _saved_plan_loaded:
-        plan_semanal = merge_saved_weeks(plan_semanal, _saved_plan, _target_monday)
-    calendar_sync = sync_weekly_plan(plan_semanal, now, _target_monday)
+
+    calendar_sync = sync_weekly_plan(
+        plan_semanal, now, _target_monday
+    )
+
 else:
-    plan_semanal = _saved_plan
-    calendar_sync = {"created": 0, "updated": 0, "deleted": 0, "modo": "sincronización omitida"}
+    calendar_sync = {
+        "created": 0,
+        "updated": 0,
+        "deleted": 0,
+        "modo": "solo lectura de intervals.icu"
+    }
 
-plan_catalog, plan_links = build_training_links(activities, act_rows, plan_semanal, oldest, now)
-# Reservamos las columnas 16/17 para ID y objeto Coach IA, tras la columna planRealizado (14).
-for _activity_id, _row in activity_rows_by_id.items():
-    while len(_row) <= 16:
-        _row.append(None)
-    _row[16] = _activity_id
+# OBLIGATORIO EN AMBOS MODOS:
+# Reconstrucción completa desde eventos reales de las dos semanas.
+plan_semanal = build_plan_from_interval_events(
+    plan_semanal, now
+)
 
-generate_post_workout_comments(activities, act_rows, activity_rows_by_id,
-                               coach_streams, wellness_detail, now, plan_semanal)
+plan_catalog, plan_links = build_training_links(
+    activities, act_rows, plan_semanal, oldest, now
+)
+
+generate_post_workout_comments(
+    activities,
+    activity_rows_by_id,
+    coach_streams,
+    wellness_detail,
+    now,
+    plan_semanal,
+    zonas_atleta
+)
 
 source=DATA_FILE.read_text(encoding="utf-8")
 # Mantener cfg, eventos y el resto de la estructura original que consume index.html.
@@ -2269,9 +2761,15 @@ for key,value in (("act",act_rows),("planes",plan_catalog),("planRealizado",plan
         source=js_replace_property(source,key,value)
     else:
         source=js_upsert_property(source,key,value)
-if PLAN_MODE:
-    source=js_upsert_property(source,"planSemanal",plan_semanal)
-    source=js_upsert_property(source,"analisisDiario",plan_semanal.get("analisis_diario",""))
+source = js_upsert_property(source, "zonasAtleta", zonas_atleta)
+
+source = js_upsert_property(source, "planSemanal", plan_semanal)
+
+source = js_upsert_property(
+    source,
+    "analisisDiario",
+    plan_semanal.get("analisis_diario", "")
+)
 source=re.sub(r'(meta\s*:\s*\{\s*actualizado\s*:\s*)"[^"]*"',lambda m:m.group(1)+json.dumps(now.isoformat()),source,count=1)
 DATA_FILE.write_text(source,encoding="utf-8")
 print(f"datos.js actualizado en modo {'PLAN' if PLAN_MODE else 'DIARIO'}: {len(act_rows)} actividades, {stream_count} streams; calendario: {calendar_sync}.")
