@@ -1218,6 +1218,14 @@ function planTargetZone(st,texto){
  const explicit=t.match(/\bZ\s*([1-5])\b/i);
  if(explicit)return Number(explicit[1]);
 
+ // Conversión directa de porcentajes a zonas.
+ // Se aplica a %, % FTP y % LTHR.
+ let pctMatch=t.match(/(\d+(?:[.,]\d+)?)\s*%\s*(?:FTP|LTHR)?\b/i);
+ if(pctMatch){
+  const pct=Number(pctMatch[1].replace(",","."));
+  return pct<56?1:pct<=75?2:pct<=90?3:pct<=105?4:5;
+ }
+
  let m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:-|–|a)\s*(\d+(?:[.,]\d+)?)\s*W\b/i);
  if(m)return planZoneFor("power",(Number(m[1].replace(",","."))+Number(m[2].replace(",",".")))/2);
 
@@ -1233,7 +1241,7 @@ function planTargetZone(st,texto){
  m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i);
  if(m)return planZoneFor("hr",Number(m[1].replace(",",".")));
 
- // Ritmo: se compara con las zonas de ritmo disponibles en zonasAtleta.
+ // Ritmo.
  m=t.match(/(\d{1,2}):(\d{2})\s*(?:-|–|a)\s*(\d{1,2}):(\d{2})\s*(?:\/km)?/i);
  if(m){
   const a=Number(m[1])*60+Number(m[2]);
@@ -1433,6 +1441,19 @@ function plansSection(sport){
 function planStepHtml(st){
  const hijos=asArray(st&&st.steps);
  const texto=textoPasoPlan(st);
+ const zona=planTargetZone(st,st&&st.text);
+
+ // Recupera la intensidad porcentual original.
+ const intensidad=String(st&&st.text||"").match(
+  /\d+(?:[.,]\d+)?\s*%\s*(?:FTP|LTHR)?/i
+ );
+
+ // Añade la zona sin duplicarla si ya viene explícita.
+ const textoFinal=zona
+  ? intensidad
+    ? `${textoPasoPlan({...st,text:""}).trim()} · Z${zona} (${intensidad[0].trim()})`
+    : texto
+  : texto;
 
  const reps=Number(st&&st.reps)>1
   ?` · ${Math.floor(Number(st.reps))} repeticiones`
@@ -1443,8 +1464,8 @@ function planStepHtml(st){
   :"";
 
  return `<div class="plan-block">
-  ${texto||hijos.length===0
-   ?`<p>${esc(texto||"Objetivo no especificado")}${reps}</p>`
+  ${textoFinal||hijos.length===0
+   ?`<p>${esc(textoFinal||"Objetivo no especificado")}${reps}</p>`
    :""
   }
   ${contenido}
@@ -1458,8 +1479,7 @@ function planDetailHtml(plan){
 
  const contenido=steps.length
   ?steps.map(planStepHtml).join("")
-  :planDescriptionHtml(descripcion);
-
+  :"";
 
  return `<div class="row" style="align-items:center;gap:9px">
  ${obtenerIconoDeporte(plan.deporte,"lg")}
@@ -1471,9 +1491,9 @@ function planDetailHtml(plan){
  <div class="k">${fL(plan.fecha)} · ${esc(plan.duracion||"—")}
  · Carga ${plan.carga??plan.carga_estimada??"—"}</div>
  ${planBar(plan,true)}
- <div class="card">
+ ${contenido?`<div class="card">
   <div class="plan-blocks">${contenido}</div>
- </div>
+ </div>`:""}
  <div class="plan-notes">
   <h2>Descripción original de intervals.icu</h2>
   <p style="white-space:pre-wrap">${esc(descripcion)||"Sin descripción original."}</p>
@@ -1481,7 +1501,8 @@ function planDetailHtml(plan){
 }
 
 function openPlanFromButton(el){
- if(!el||!el.dataset)return;
+ if(!el)return;
+ if(!el.dataset)return;
 
  const key=String(el.dataset.plan||"").split("|");
  if(key.length<2)return;
