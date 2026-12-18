@@ -2,15 +2,20 @@ name: Actualizar dashboard de entrenamiento
 
 on:
   schedule:
-    - cron: '0 9 * * *'
-    - cron: '20 20 * * 0'
+    - cron: '0 8 * * *'
   workflow_dispatch:
     inputs:
       generar_plan:
-        description: "Forzar generación del plan semanal"
+        description: 'Forzar plan matemático de respaldo'
         required: false
-        type: boolean
-        default: false
+        default: 'false'
+        type: string
+      plan_texto:
+        description: 'Plan pegado desde la IA'
+        required: false
+        default: ''
+        type: string
+
 
 permissions:
   contents: write
