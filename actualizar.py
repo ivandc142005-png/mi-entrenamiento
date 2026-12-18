@@ -1878,19 +1878,19 @@ if fechas_nuevas:
                 file=sys.stderr
             )
 
-    print(
-        f"Calendario intervals.icu (semana {monday}–{sunday}): "
-        f"{created} creados y {deleted} eventos anteriores eliminados"
-        + (f"; {errors} errores" if errors else "")
-        + "; solo Run/Ride."
-    )
-
-    return {
-        "created": created,
-        "updated": 0,
-        "deleted": deleted,
-        "errors": errors
-    }
+        print(
+            f"Calendario intervals.icu (semana {monday}–{sunday}): "
+            f"{created} creados y {deleted} eventos anteriores eliminados"
+            + (f"; {errors} errores" if errors else "")
+            + "; solo Run/Ride."
+        )
+    
+        return {
+            "created": created,
+            "updated": 0,
+            "deleted": deleted,
+            "errors": errors
+        }
 
 
 def build_plan_from_interval_events(base_plan, today):
