@@ -3162,20 +3162,115 @@ def generate_post_workout_comments(
             )
             continue
 
+        
+        stage = "lectura de actividad"
+
         try:
             detail = api(
                 f"/activity/{urllib.parse.quote(activity_id)}"
             )
             merged = (
                 {**activity, **detail}
-                if isinstance(detail, dict) else dict(activity)
+                if isinstance(detail, dict) else activity
             )
+
+            description = safe_text(
+                merged.get("description")
+                or merged.get("icu_athlete_notes")
+                or merged.get("athlete_notes")
+                or merged.get("notes")
+            )
+
+            if re.search(r"\[Coach IA\]", description, re.I):
+                skipped += 1
+                print(
+                    f"Coach IA: ignorada {activity_id}: "
+                    "ya tiene comentario."
+                )
+                continue
+
+            stage = "preparación de datos"
+            planned = _planned_session_for_day(saved_plan, day, kind)
+            raw_streams = coach_streams.get(activity_id, {})
+
+            session_data = _coach_activity_payload(
+                merged, raw_streams, wellness_by_date.get(day),
+                description, zonas_atleta
+            )
+
+            session_data["streams_brutos_muestreados_15s"] = {
+                key: sample(raw_streams.get(key) or [])
+                for key in (
+                    "time", "watts", "heartrate",
+                    "velocity_smooth", "cadence", "distance"
+                )
+                if raw_streams.get(key)
+            }
+
+            session_data["descripcion_original"] = description or None
+
+            context = {
+                "sesion_real": session_data,
+                "objetivo_planificado": planned,
+                "wellness_media_ultimos_7_dias": _wellness_7d_summary(
+                    wellness_detail,
+                    datetime.date.fromisoformat(day)
+                ),
+                "contexto": {
+                    "atleta": "Iván",
+                    "peso_kg": 73,
+                    "recovery_score_desde_50": "verde/normal"
+                },
+                "zonasAtleta": zonas_atleta or {}
+            }
+
+            stage = "generación Gemini"
+            coach = _generate_post_workout_comment(
+                context, zonas_atleta
+            )
+
+            block = (
+                f"🤖 [Coach IA] (Cumplimiento: "
+                f"{coach['cumplimiento']}% | "
+                f"Fatiga: {coach['fatiga']}):\n"
+                f"{coach['resumen']}"
+            )
+
+            updated_description = (
+                description.rstrip() + "\n\n"
+                if description.strip() else ""
+            ) + block
+
+            stage = "escritura en intervals.icu"
+            api_request(
+                f"/activity/{urllib.parse.quote(activity_id)}",
+                "PUT",
+                {"description": updated_description}
+            )
+
+            row = activity_rows_by_id.get(activity_id)
+            if row is not None:
+                while len(row) <= 17:
+                    row.append(None)
+                row[17] = coach
+
+            notes[
+                f"{day}|{safe_text(merged.get('name')) or 'Actividad'}"
+            ] = updated_description
+
+            analysed += 1
+            print(
+                f"Coach IA: comentario generado y guardado "
+                f"para {activity_id}."
+            )
+
         except Exception as exc:
             print(
-                f"Aviso: no se pudo leer actividad "
-                f"{activity_id}: {exc}",
+                f"Coach IA: ERROR en {stage} para {activity_id}: "
+                f"{type(exc).__name__}: {exc}",
                 file=sys.stderr
             )
+
             merged = dict(activity)
 
         # Canonizar el deporte también en los datos enviados al Coach.
