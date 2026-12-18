@@ -1205,64 +1205,135 @@ function textoPasoPlan(st){
  return [duracion,st&&st.text,objetivo].filter(Boolean).join(" · ");
 }
 
-// Interpreta objetivos escritos como vatios, %FTP, pulso, %LTHR,
-// ritmo o zona explícita.
+// Determina la zona a partir de los datos estructurados de intervals.icu
+// y, si no existen, utiliza el texto como respaldo.
 function planTargetZone(st,texto){
- const t=String(texto||st&&st.text||"");
+ const step=asObject(st);
+ const power=asObject(step.power);
+ const hr=asObject(step.hr);
+ const t=String(texto||step.text||"");
 
- // Los porcentajes tienen prioridad sobre las zonas
- // calculadas a partir de otros campos del paso.
- const pctMatch=t.match(
-  /(\d+(?:[.,]\d+)?)\s*%\s*(?:FTP|LTHR)?/i
- );
-
- if(pctMatch){
-  const pct=Number(pctMatch[1].replace(",","."));
-
+ // Convierte un porcentaje en zona usando los umbrales solicitados.
+ const zonaPorcentaje=pct=>{
+  if(!Number.isFinite(pct))return null;
   if(pct<56)return 1;
   if(pct<=75)return 2;
   if(pct<=90)return 3;
   if(pct<=105)return 4;
   return 5;
+ };
+
+ // Extrae un valor o el punto medio de un rango.
+ const valorMedio=obj=>{
+  if(obj==null)return null;
+
+  if(typeof obj==="number")return obj;
+
+  if(typeof obj==="object"){
+   const start=Number(obj.start);
+   const end=Number(obj.end);
+
+   if(Number.isFinite(start)&&Number.isFinite(end)){
+    return (start+end)/2;
+   }
+
+   const value=Number(obj.value);
+   return Number.isFinite(value)?value:null;
+  }
+
+  const value=Number(obj);
+  return Number.isFinite(value)?value:null;
+ };
+
+ // 1. Zona numérica explícita: tiene prioridad absoluta.
+ for(const zona of [step.zone,power.zone,hr.zone]){
+  const z=Number(zona);
+  if(zona!=null&&Number.isInteger(z)&&z>=1&&z<=5){
+   return z;
+  }
  }
 
- const power=asObject(st&&st.power);
+ // 2. Intensidad estructurada de potencia o frecuencia cardíaca.
+ for(const obj of [power,hr]){
+  const units=String(obj.units||obj.unit||"").toLowerCase();
+  const raw=obj.value??(
+   obj.start!=null||obj.end!=null
+    ?{start:obj.start,end:obj.end}
+    :null
+  );
 
- if(power.units==="power_zone"&&power.value!=null){
-  return Number(power.value);
+  const value=valorMedio(raw);
+  if(value==null)continue;
+
+  // Porcentaje de FTP o LTHR.
+  if(units.includes("%")){
+   const zona=zonaPorcentaje(value);
+   if(zona)return zona;
+  }
+
+  // Vatios: porcentaje respecto a FTP = 232 W.
+  if(units==="w"||units.includes("watt")){
+   const zona=zonaPorcentaje(value/232*100);
+   if(zona)return zona;
+  }
+
+  // Frecuencia cardíaca: porcentaje respecto a LTHR = 172 bpm.
+  if(units==="bpm"||units==="ppm"||units==="lpm"){
+   const zona=zonaPorcentaje(value/172*100);
+   if(zona)return zona;
+  }
+
+  // Compatibilidad con zonas de potencia explícitas.
+  if(obj===power&&units==="power_zone"){
+   const z=Number(value);
+   if(Number.isInteger(z)&&z>=1&&z<=5)return z;
+  }
  }
 
- if(power.units==="w"){
-  const v=power.start!=null&&power.end!=null
-   ?(Number(power.start)+Number(power.end))/2
-   :Number(power.value);
-
-  return planZoneFor("power",v);
- }
-
+ // 3. Respaldo: zona o porcentaje indicado en texto.
  const explicit=t.match(/\bZ\s*([1-5])\b/i);
  if(explicit)return Number(explicit[1]);
 
+ const pctMatch=t.match(
+  /(\d+(?:[.,]\d+)?)\s*%\s*(?:FTP|LTHR)?/i
+ );
+
+ if(pctMatch){
+  return zonaPorcentaje(
+   Number(pctMatch[1].replace(",","."))
+  );
+ }
+
+ // Vatios escritos en texto.
  let m=t.match(
   /(\d+(?:[.,]\d+)?)\s*(?:-|–|a)\s*(\d+(?:[.,]\d+)?)\s*W\b/i
  );
 
  if(m){
-  return planZoneFor(
-   "power",
-   (Number(m[1].replace(",","."))+Number(m[2].replace(",",".")))/2
-  );
+  const watts=(
+   Number(m[1].replace(",","."))+
+   Number(m[2].replace(",","."))
+  )/2;
+
+  return zonaPorcentaje(watts/232*100);
  }
 
- m=t.match(
-  /(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i
- );
+ m=t.match(/(\d+(?:[.,]\d+)?)\s*W\b/i);
 
  if(m){
-  return planZoneFor("hr",Number(m[1].replace(",",".")));
+  const watts=Number(m[1].replace(",","."));
+  return zonaPorcentaje(watts/232*100);
  }
 
- // Ritmo.
+ // Pulsaciones escritas en texto.
+ m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i);
+
+ if(m){
+  const bpm=Number(m[1].replace(",","."));
+  return zonaPorcentaje(bpm/172*100);
+ }
+
+ // Ritmo: conserva la clasificación existente del sistema.
  m=t.match(
   /(\d{1,2}):(\d{2})\s*(?:-|–|a)\s*(\d{1,2}):(\d{2})\s*(?:\/km)?/i
  );
