@@ -1832,33 +1832,29 @@ def sync_weekly_plan(plan, today, week_start=None):
                     )
 
             desired.append(payload)
+    # Calcular el rango exacto de fechas del plan generado por Gemini.
+    fechas_nuevas = [
+        payload["start_date_local"][:10]
+        for payload in desired
+    ]
 
-    
-# Calcular el rango exacto de fechas del plan generado por Gemini.
-fechas_nuevas = [
-    payload["start_date_local"][:10]
-    for payload in desired
-]
+    deleted = 0
 
-deleted = 0
+    if fechas_nuevas:
+        fecha_inicio = min(fechas_nuevas)
+        fecha_fin = max(fechas_nuevas)
 
-if fechas_nuevas:
-    fecha_inicio = min(fechas_nuevas)
-    fecha_fin = max(fechas_nuevas)
+        # Protección absoluta: nunca borrar hoy ni fechas anteriores.
+        tomorrow = (today + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
 
-    # Protección absoluta: nunca borrar hoy ni fechas anteriores.
-    tomorrow = (today + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        oldest = max(fecha_inicio, tomorrow)
+        newest = fecha_fin
 
-    oldest = max(fecha_inicio, tomorrow)
-    newest = fecha_fin
+        # Solo borrar si existe un rango futuro válido.
+        if oldest <= newest:
+            deleted = _delete_autoplan_events(oldest, newest)
 
-    # Solo borrar si existe un rango futuro válido.
-    if oldest <= newest:
-        deleted = _delete_autoplan_events(oldest, newest)
-
-# Después se crean los nuevos eventos.
-
-
+    # Después se crean los nuevos eventos.
     created = errors = 0
 
     for payload in desired:
@@ -1878,19 +1874,21 @@ if fechas_nuevas:
                 file=sys.stderr
             )
 
-        print(
-            f"Calendario intervals.icu (semana {monday}–{sunday}): "
-            f"{created} creados y {deleted} eventos anteriores eliminados"
-            + (f"; {errors} errores" if errors else "")
-            + "; solo Run/Ride."
-        )
+    print(
+        f"Calendario intervals.icu (semana {monday}–{sunday}): "
+        f"{created} creados y {deleted} eventos anteriores eliminados"
+        + (f"; {errors} errores" if errors else "")
+        + "; solo Run/Ride."
+    )
+
+    return {
+        "created": created,
+        "updated": 0,
+        "deleted": deleted,
+        "errors": errors
+    }
     
-        return {
-            "created": created,
-            "updated": 0,
-            "deleted": deleted,
-            "errors": errors
-        }
+
 
 
 def build_plan_from_interval_events(base_plan, today):
