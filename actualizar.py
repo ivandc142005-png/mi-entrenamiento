@@ -878,9 +878,9 @@ def _recent_coach_context(activities, wellness_detail, today):
 
 
 
-def _gemini_urlopen(request, timeout=45, attempts=3):
-    """Reintenta errores HTTP temporales, timeouts y respuestas JSON incompletas."""
-    attempts = min(max(1, attempts), 3)
+
+def _gemini_urlopen(request, timeout=90, attempts=4):
+    """Reintenta errores temporales de Gemini y respuestas JSON incompletas."""
     retryable_http = (429, 500, 502, 503, 504)
 
     for attempt in range(1, attempts + 1):
@@ -914,6 +914,7 @@ def _gemini_urlopen(request, timeout=45, attempts=3):
         )
 
         time.sleep(wait)
+
 
 
 
