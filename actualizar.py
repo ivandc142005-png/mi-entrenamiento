@@ -3190,6 +3190,9 @@ def generate_post_workout_comments(
                 continue
 
             stage = "preparación de datos"
+            kind = safe_text(
+                merged.get("type") or activity.get("type")
+            )
             planned = _planned_session_for_day(saved_plan, day, kind)
             raw_streams = coach_streams.get(activity_id, {})
 
