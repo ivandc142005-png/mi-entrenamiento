@@ -876,25 +876,37 @@ def _recent_coach_context(activities, wellness_detail, today):
     }
 
 
-def _gemini_urlopen(request, timeout=90, attempts=4):
-    """Un intento inicial y hasta 3 reintentos, exclusivamente para HTTP 429/503."""
+
+def _gemini_urlopen(request, timeout=45, attempts=3):
+    """Reintenta errores HTTP temporales y fallos de conexión/timeout."""
+    attempts = min(max(1, attempts), 3)
+
+    retryable_http = (429, 500, 502, 503, 504)
+
     for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
+
         except urllib.error.HTTPError as exc:
-            if exc.code not in (429, 503) or attempt == attempts:
+            if exc.code not in retryable_http or attempt == attempts:
                 raise
             error = exc
-        except (urllib.error.URLError, TimeoutError):
-            raise
+
+        except (TimeoutError, urllib.error.URLError) as exc:
+            if attempt == attempts:
+                raise
+            error = exc
+
+        wait = 4 * attempt
 
         print(
             f"Aviso: Gemini falló ({error}); "
-            f"reintento {attempt + 1}/{attempts} en 4 s.",
+            f"reintento {attempt + 1}/{attempts} en {wait} s.",
             file=sys.stderr
         )
-        time.sleep(4)
+
+        time.sleep(wait)
 
 
 # ============================================================================
