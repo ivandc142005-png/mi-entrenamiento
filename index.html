@@ -297,7 +297,49 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 .plan-link.refresh-btn .refresh-icon{width:12px;height:12px}
 .plan-link{white-space:nowrap;line-height:normal}
 @media(max-width:520px){.top{flex-wrap:wrap}.top-actions{margin-left:auto}}
-/* Cabecera de Resumen diario, igual que la semanal */
+
+/* ===== Importar plan desde intervals.icu ===== */
+.import-modal{
+ position:fixed;inset:0;z-index:30;
+ display:none;align-items:center;justify-content:center;
+ padding:18px;background:#000a;backdrop-filter:blur(7px)
+}
+.import-modal.open{display:flex}
+.import-panel{
+ width:min(580px,100%);max-height:85vh;overflow-y:auto;
+ padding:22px;border:1px solid var(--bd);border-radius:22px;
+ background:var(--c);box-shadow:var(--sh)
+}
+.import-panel h2{margin:0 0 7px;font-size:19px}
+.import-panel p{font-size:12px;color:var(--s);margin:0 0 14px}
+.import-panel textarea,.ai-analysis-text{
+ width:100%;min-height:220px;resize:vertical;
+ padding:13px;border:1px solid var(--bd);border-radius:13px;
+ background:var(--c2);color:var(--t);
+ font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;
+ outline:none
+}
+.import-panel textarea:focus,.ai-analysis-text:focus{
+ border-color:var(--b)
+}
+.import-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:13px}
+.import-status{margin-top:12px;font-size:12px;color:var(--s);white-space:pre-line}
+.import-result{
+ margin:0 0 14px;padding:13px 15px;border-radius:14px;
+ background:var(--pillbg);border:1px solid var(--bd);
+ font-size:12px;line-height:1.55
+}
+.import-result b{display:block;margin-bottom:5px}
+.ai-tools{display:grid;gap:9px;margin:12px 0}
+.ai-tools .ai-analysis-text{min-height:130px}
+.ai-analysis-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.ai-saved-text{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:520px){
+ .import-panel{padding:17px}
+ .import-actions button{flex:1}
+}
+
+ /* Cabecera de Resumen diario, igual que la semanal */
 .resumen-diario .weekly-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 .resumen-diario .weekly-head h2{margin:0;font-size:17px;font-weight:800;letter-spacing:-.025em;text-transform:none;color:var(--t)}
 .resumen-diario .weekly-range{font-size:12px;color:var(--s);margin-top:3px;text-transform:capitalize}
@@ -312,8 +354,8 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
       <button id="refreshData" class="plan-link refresh-btn" type="button" aria-label="Actualizar datos">
         <svg class="refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17.4 6.4L20 12M4 12l2.6 5.6A7 7 0 0 0 18.4 15"/></svg>
         <span id="refreshLabel">Actualizar datos</span>
-      </button>
-      <button id="generatePlan" class="plan-link" type="button" aria-label="Generar plan semanal con IA">Generar Plan</button>
+      </button> 
+      <button id="importPlan" class="plan-link" type="button" aria-label="Importar plan desde IA">Importar plan</button>
     </div>
     <button id="tokenSettings" class="token-link" type="button">Token</button>
   </div>
@@ -324,6 +366,19 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 <section id="hoy" class="on"></section><section id="bici"></section><section id="run"></section><section id="gym"></section>
 <p class="k" id="pie"></p></div>
 <div id="ov"></div><aside id="dr"><button id="x" aria-label="Cerrar">×</button><div id="dc"></div></aside>
+<div id="importModal" class="import-modal" aria-hidden="true">
+ <div class="import-panel" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+  <h2 id="importTitle">Importar plan semanal</h2>
+  <p>Pega el entrenamiento generado por la IA usando el formato Workout Builder de intervals.icu.</p>
+  <div id="planImportResult"></div>
+  <textarea id="planImportText" spellcheck="false" placeholder="=== 2026-12-21 | Run | Series de umbral ===&#10;Calentamiento&#10;-20m Z1&#10;Intensidad 3x&#10;-12m 95% FTP"></textarea>
+  <div id="planImportStatus" class="import-status"></div>
+  <div class="import-actions">
+   <button id="closeImportPlan" class="wb" type="button">Cancelar</button>
+   <button id="submitImportPlan" class="refresh-btn" type="button">Subir a intervals.icu</button>
+  </div>
+ </div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script src="datos.js"></script>
 <script src="whoop-sim.js"></script>
@@ -338,7 +393,12 @@ const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows
   const button = document.getElementById("refreshData");
   const label = document.getElementById("refreshLabel");
   const tokenButton = document.getElementById("tokenSettings");
-  const planButton = document.getElementById("generatePlan");
+  const planButton = document.getElementById("importPlan");
+  const importModal = document.getElementById("importModal");
+  const importText = document.getElementById("planImportText");
+  const importSubmit = document.getElementById("submitImportPlan");
+  const importClose = document.getElementById("closeImportPlan");
+  const importStatus = document.getElementById("planImportStatus");
   if (!button || !label || !tokenButton) return;
   const tokenKey = "gh_token";
   let busy = false;
@@ -370,13 +430,17 @@ const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows
     if (saveToken(value)) alert("Token guardado en este navegador.");
   });
 
+  
   const setBusy = on => {
-    busy = on;
-    button.disabled = on;
-    if (planButton) planButton.disabled = on;
-    if (on) button.classList.add("loading");
-    else button.classList.remove("loading");
+   busy = on;
+   button.disabled = on;
+   if (planButton) planButton.disabled = on;
+   if (importSubmit) importSubmit.disabled = on;
+  
+   if (on) button.classList.add("loading");
+   else button.classList.remove("loading");
   };
+
 
   // Lanza el workflow_dispatch de GitHub Actions. "inputs" es opcional (p. ej. { generar_plan: "true" }).
   const lanzarWorkflow = async (inputs, textos) => {
@@ -418,7 +482,9 @@ const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows
         if (response.status === 404)
           throw new Error("No se encuentra el repositorio o el workflow. Comprueba usuario, repositorio y nombre del archivo YAML.");
         if (response.status === 422 && inputs)
-          throw new Error("GitHub no acepta los parámetros enviados. Comprueba que el workflow declare el input generar_plan en workflow_dispatch." + (detail ? " (" + detail + ")" : ""));
+          throw new Error("GitHub no acepta los parámetros enviados. Comprueba que update.yml declare los inputs plan_texto y generar_plan en workflow_dispatch." +
+           (detail ? " (" + detail + ")" : "")
+          );
         throw new Error(`GitHub respondió ${response.status}${detail ? ": " + detail : "."}`);
       }
       label.textContent = textos.esperando;
@@ -437,13 +503,71 @@ const GITHUB_WORKFLOW = "update.yml"; // Nombre del archivo en .github/workflows
     lanzarWorkflow(null, { lanzando: "Lanzando actualización…", esperando: "Actualizando…", esperaMs: 27000 });
   });
 
-  if (planButton) {
-    planButton.addEventListener("click", () => {
-      if (busy) return;
-      if (!confirm("¿Generar nuevo plan semanal con IA?")) return;
-      lanzarWorkflow({ generar_plan: "true" }, { lanzando: "Generando plan…", esperando: "Generando plan con IA…", esperaMs: 45000 });
-    });
+  
+if (planButton && importModal) {
+ planButton.addEventListener("click", () => {
+  if (busy) return;
+
+  if (importModal) {
+   importModal.classList.add("open");
+   importModal.setAttribute("aria-hidden", "false");
   }
+
+  if (importText) importText.focus();
+ });
+
+ if (importClose) {
+  importClose.addEventListener("click", () => {
+   if (busy) return;
+   importModal.classList.remove("open");
+   importModal.setAttribute("aria-hidden", "true");
+  });
+ }
+
+ importModal.addEventListener("click", e => {
+  if (e.target === importModal && !busy) {
+   importModal.classList.remove("open");
+   importModal.setAttribute("aria-hidden", "true");
+  }
+ });
+
+ if (importSubmit) {
+  importSubmit.addEventListener("click", () => {
+   if (busy || !importText) return;
+
+   const texto = importText.value.trim();
+
+   if (!texto) {
+    if (importStatus) {
+     importStatus.textContent = "Pega primero el texto del plan.";
+    }
+    return;
+   }
+
+   if (!/^===\s*\d{4}-\d{2}-\d{2}\s*\|\s*(Run|Ride)\s*\|/mi.test(texto)) {
+    if (importStatus) {
+     importStatus.textContent =
+      "No encuentro una cabecera válida: === YYYY-MM-DD | Run/Ride | Título ===";
+    }
+    return;
+   }
+
+   if (importStatus) {
+    importStatus.textContent = "Enviando el plan a GitHub Actions…";
+   }
+
+   lanzarWorkflow(
+    { plan_texto: texto },
+    {
+     lanzando: "Subiendo plan…",
+     esperando: "Importando en intervals.icu…",
+     esperaMs: 45000
+    }
+   );
+  });
+ }
+}
+
 })();
 document.addEventListener("click",e=>{const t=e.target&&e.target.closest?e.target.closest("[data-whoop-settings],[data-config-save],[data-config-reset]"):null;if(!t)return;if(t.matches('[data-whoop-settings]')){e.preventDefault();openWhoopSettings()}else if(t.matches('[data-config-save]')){WhoopSim.saveConfig();const st=document.getElementById('whoop-save-status');if(st)st.textContent='Configuración guardada en este navegador.'}else if(t.matches('[data-config-reset]')){WhoopSim.resetConfig();openWhoopSettings();const section=document.getElementById('hoy');if(section)section.innerHTML=hoyHtml()}});
 document.addEventListener('input',e=>{if(e.target&&e.target.matches&&e.target.matches('[data-config]'))updateWhoopConfigFromPanel()});
@@ -810,11 +934,26 @@ const semanaInner=()=>{
    </div>
    <div class="chips weekly-sports">${["B","C","G","O"].filter(t=>bt(t)).map(t=>`<span class="chip"><i class="dot" style="background:${TC[t]}"></i> ${TN[t]} <b>${bt(t)}</b></span>`).join("")}</div>
    <div class="weekly-insight">${as.length?`<b>${tl>ptl&&ptl?"Carga superior":tl<ptl&&ptl?"Carga inferior":"Actividad semanal"}</b><span>${ptl?`Has acumulado ${tl} puntos de carga frente a ${ptl} la semana anterior.`:`Has acumulado ${tl} puntos de carga esta semana.`} ${plannedCount?`Adherencia registrada: ${completedCount} de ${plannedCount} sesiones planificadas.`:"No hay planificación registrada para esta semana."}</span>`:"<b>Semana sin actividad</b><span>No hay sesiones registradas en este periodo.</span>"}</div>`;
-  return`<div class="weekly-head"><div><h2>Resumen semanal</h2><div class="weekly-range">${fF(m0)} – ${fF(fin)}</div></div><div class="wk weekly-nav"><button class="wb weekly-arrow" type="button" data-w="-1" aria-label="Semana anterior" ${SO<=MINO?"disabled":""}>&lt;</button><button class="wb weekly-arrow" type="button" data-w="1" aria-label="Semana siguiente" ${SO>=0?"disabled":""}>&gt;</button></div></div>
-  ${summary}
-  ${pw?"":"<div class='warn'>No hay planificación semanal en datos.js. Ejecuta actualizar.py para generarla.</div>"}
-  <h3 class="weekly-calendar-title">Planificación diaria · pulsa un día para ver el detalle</h3>
-  <div class="week">${[0,1,2,3,4,5,6].map(i=>dayCard(addD(m0,i))).join("")}</div>`;
+  
+  return`<div class="weekly-head">
+   <div>
+    <h2>Resumen semanal</h2>
+    <div class="weekly-range">${fF(m0)} – ${fF(fin)}</div>
+   </div>
+   <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end">
+    <button class="wb" type="button" data-copy-weekly>
+     Copiar resumen semanal
+    </button>
+    <div class="wk weekly-nav">
+     <button class="wb weekly-arrow" type="button" data-w="-1"
+      aria-label="Semana anterior" ${SO<=MINO?"disabled":""}>&lt;</button>
+     <button class="wb weekly-arrow" type="button" data-w="1"
+      aria-label="Semana siguiente" ${SO>=0?"disabled":""}>&gt;</button>
+    </div>
+   </div>
+  </div>
+  `;
+
  };
 document.addEventListener("click",e=>{const target=e.target;if(!target||!target.closest)return;const b=target.closest("[data-w]");if(b&&!b.disabled){const o=SO;SO=b.dataset.w=="0"?0:Math.max(MINO,Math.min(0,SO+Number(b.dataset.w)));DS=b.dataset.w=="0"?HOY:cl(addD(DS,(SO-o)*7));pintaDia();return}
  const dd=target.closest("[data-d]");if(dd&&!dd.disabled){selDia(dd.dataset.d=="0"?HOY:addD(DS,Number(dd.dataset.d)));return}
@@ -1965,7 +2104,12 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
   </div>
  
   ${intervalosHtml}
-  ${coachHtml?coachHtml:(a.t=="G"?"":box("Resumen del entrenador",resumen(a)))}
+  
+  ${(a.t=="B"||a.t=="C")
+   ?coachSavedHtml(a,coachHtml||box("Resumen del entrenador",resumen(a)))
+   :(coachHtml?coachHtml:(a.t=="G"?"":box("Resumen del entrenador",resumen(a))))}
+  ${(a.t=="B"||a.t=="C")?activityAiPanel(a,S):""}
+
   ${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}
   ${hr}
   ${o?box("Ejercicios, series × reps y pesos",tablaGym(o,prevGym(a))):a.t=="G"?box("Ejercicios y pesos",`<p class="k" style="margin:0">Esta sesión no trae ejercicios en intervals.icu (sin descripción ni mensajes): solo tiempo y pulso del reloj.</p>`):""}
@@ -2109,4 +2253,614 @@ function openHealthDetail(metric){
 }
 document.addEventListener("click",e=>{const card=e.target&&e.target.closest?e.target.closest("[data-health-metric]"):null;if(card){openHealthDetail(card.dataset.healthMetric)}});
 
+
+/* ===== Resultado de la última importación ===== */
+(function mostrarResultadoPlanImport() {
+ const result = document.getElementById("planImportResult");
+ if (!result) return;
+
+ const data = D && D.planImport;
+ if (!data || typeof data !== "object" || Array.isArray(data)) return;
+
+ const creadas = Array.isArray(data.creadas) ? data.creadas : [];
+ const eliminadas = Array.isArray(data.eliminadas) ? data.eliminadas : [];
+ const avisos = Array.isArray(data.avisos) ? data.avisos : [];
+
+ if (!creadas.length && !eliminadas.length && !avisos.length) return;
+
+ const fecha = data.fecha || data.actualizado || data.timestamp || "";
+
+ result.innerHTML = `
+  <div class="import-result">
+   <b>Última importación ${fecha ? "· " + esc(fecha) : ""}</b>
+   <div>Sesiones creadas: <strong>${creadas.length}</strong></div>
+   <div>Sesiones eliminadas: <strong>${eliminadas.length}</strong></div>
+   ${avisos.length
+    ? `<div style="margin-top:7px;color:var(--o)">
+        ${avisos.map(x => esc(
+         typeof x === "object" ? JSON.stringify(x) : x
+        )).join("<br>")}
+       </div>`
+    : `<div style="color:var(--g);margin-top:5px">Importación completada.</div>`
+   }
+  </div>`;
+})();
+
+
+
+/* Confirmación visible en la cabecera de la aplicación */
+(function mostrarAvisoImportacion() {
+ const notice = document.getElementById("aviso");
+ if (!notice || !D || !D.planImport) return;
+
+ const p = D.planImport;
+ if (typeof p !== "object" || Array.isArray(p)) return;
+
+ const creadas = Array.isArray(p.creadas) ? p.creadas.length : 0;
+ const eliminadas = Array.isArray(p.eliminadas) ? p.eliminadas.length : 0;
+ const avisos = Array.isArray(p.avisos) ? p.avisos.length : 0;
+
+ if (!creadas && !eliminadas && !avisos) return;
+
+ const banner = document.createElement("div");
+ if (!banner) return;
+
+ banner.className = "import-result";
+ banner.innerHTML = `
+  <b>Última importación de intervals.icu</b>
+  ${creadas} sesiones creadas · ${eliminadas} eliminadas
+  ${avisos ? `· ${avisos} avisos` : "· Sin avisos"}
+ `;
+
+ notice.appendChild(banner);
+})();
+
+ 
+/* =====================================================
+   COACH IA · ANÁLISIS INDIVIDUAL DE ACTIVIDADES
+===================================================== */
+
+const AI_ACTIVITY_PREFIX = "coach_analysis_";
+
+function aiActivityKey(a) {
+ return AI_ACTIVITY_PREFIX + [
+  a.f,
+  a.t,
+  a.s
+ ].join("|");
+}
+
+function readActivityAnalysis(a) {
+ try {
+  return localStorage.getItem(aiActivityKey(a)) || "";
+ } catch (e) {
+  return "";
+ }
+}
+
+function activityAiPanel(a, S) {
+ const saved = readActivityAnalysis(a);
+
+ return `
+  <div class="ai-tools">
+   <button type="button" class="wb"
+    data-copy-activity="${a.i}">
+    Copiar para IA
+   </button>
+
+   <textarea class="ai-analysis-text"
+    id="ai-analysis-${a.i}"
+    placeholder="Pega aquí el análisis de Claude o ChatGPT..."
+    style="display:none">${esc(saved)}</textarea>
+
+   <div class="ai-analysis-actions">
+    <button type="button" class="wb"
+     data-toggle-analysis="${a.i}">
+     ${saved ? "Editar análisis" : "Añadir análisis"}
+    </button>
+
+    <button type="button" class="wb"
+     data-save-analysis="${a.i}">
+     Guardar análisis
+    </button>
+   </div>
+  </div>`;
+}
+
+function coachSavedHtml(a, fallback) {
+ const saved = readActivityAnalysis(a);
+
+ if (!saved) return fallback;
+
+ return `
+  <div class="card coach-ia">
+   <h2>Resumen del entrenador</h2>
+   <p class="coach-ia-text ai-saved-text">${esc(saved)}</p>
+  </div>`;
+}
+
+function activityAiPrompt(a) {
+ const key = a.f + "|" + a.t + "|" + a.s;
+ const S = asObject(D.series)[key];
+
+ const run = a.t === "C";
+ const sport = run ? "Run" : "Ride";
+
+ const ftp = 232;
+ const lthr = 172;
+
+ const ifValue = a.np != null
+  ? Number(a.np) / ftp
+  : null;
+
+ const tss = a.tl != null ? a.tl : null;
+
+ const pace = run && a.v > 0
+  ? fP(a.v) + " min/km"
+  : null;
+
+ const speed = !run && a.v > 0
+  ? n1(a.v * 3.6, 1) + " km/h"
+  : null;
+
+ const planned = asArray(planDia(a.f));
+
+ const plannedText = planned.length
+  ? planned.map(p => [
+     p.titulo,
+     p.duracion,
+     p.intensidad,
+     p.descripcion
+    ].filter(Boolean).join(" · ")).join("\n")
+  : "No consta sesión planificada en intervals.icu.";
+
+ const zones = S && Array.isArray(S.z)
+  ? S.z.map((v, i) =>
+     "Z" + (i + 1) + ": " + n1(v, 1) + " min"
+    ).join("\n")
+  : "No disponibles.";
+
+ const intervals = Array.isArray(a.bloquesEj)
+  ? a.bloquesEj.map(b =>
+     Array.isArray(b)
+      ? b.join(" · ")
+      : JSON.stringify(b)
+    ).join("\n")
+  : "No disponibles.";
+
+ const whoop = whoopRows();
+ const recovery = whoop.filter(x =>
+  x && x.date && x.date <= HOY
+ ).slice(-7);
+
+ const recoveryText = recovery.length
+  ? recovery.map(x =>
+     `${x.date}: recuperación ${x.recovery ?? "—"}%, sueño ${x.sleep ?? "—"}%, strain ${x.strain ?? "—"}`
+    ).join("\n")
+  : "Sin datos recientes.";
+
+ const wellness = Array.isArray(W)
+  ? W.filter(x => x && x.f && x.f <= HOY)
+     .slice(-1)[0] || {}
+  : {};
+
+ const ctl = wellness.ctl;
+ const atl = wellness.atl;
+ const tsb = ctl != null && atl != null
+  ? Number(ctl) - Number(atl)
+  : null;
+
+ const metrics = [
+  `Deporte: ${sport}`,
+  `Fecha: ${a.f}`,
+  `Actividad: ${a.n}`,
+  `Duración: ${fD(a.s)}`,
+  `Distancia: ${a.km != null ? n1(a.km, 2) + " km" : "No disponible"}`,
+  `Potencia media: ${a.pm ?? "—"} W`,
+  `Potencia normalizada: ${a.np ?? "—"} W`,
+  `IF: ${ifValue != null ? n1(ifValue, 2) : "—"}`,
+  `TSS / carga registrada: ${tss ?? "—"}`,
+  `Ritmo: ${pace || "No aplicable/no disponible"}`,
+  `Velocidad: ${speed || "No aplicable/no disponible"}`,
+  `FC media: ${a.hr ?? "—"} bpm`,
+  `FC máxima: ${a.hx ?? "—"} bpm`,
+  `Desacople: ${a.dc != null ? n1(a.dc, 1) + "%" : "No disponible"}`,
+  `CTL: ${ctl ?? "—"}`,
+  `ATL: ${atl ?? "—"}`,
+  `TSB: ${tsb != null ? n1(tsb, 1) : "—"}`
+ ].join("\n");
+
+ return `Actúa como mi entrenador de resistencia especializado en ciclismo gravel y carrera.
+
+PERFIL DEL ATLETA
+- Nombre: Iván.
+- Peso: 73 kg.
+- FTP: 232 W.
+- LTHR: 172 bpm.
+- Objetivo principal: 114 Gravel Race Express.
+- Fecha objetivo: 7 de marzo de 2027.
+
+SESIÓN REAL ANALIZADA
+${metrics}
+
+ZONAS DE FRECUENCIA CARDÍACA REGISTRADAS
+${zones}
+
+INTERVALOS EJECUTADOS
+${intervals}
+
+ENTRENAMIENTO PLANIFICADO PARA ESE DÍA
+${plannedText}
+
+RECUPERACIÓN WHOOPSIM · ÚLTIMOS REGISTROS
+${recoveryText}
+
+INTERPRETACIÓN DE LA CARGA
+CTL = Fitness a largo plazo.
+ATL = Fatiga reciente.
+TSB = CTL - ATL.
+
+INSTRUCCIONES
+1. Compara el entrenamiento realizado con el planificado.
+2. Evalúa la calidad de la ejecución y la distribución de intensidades.
+3. Interpreta potencia, ritmo, IF, TSS, pulso y desacople cuando existan datos.
+4. Valora la recuperación WhoopSim y la relación entre CTL, ATL y TSB.
+5. Detecta posibles errores de pacing, exceso de intensidad o falta de estímulo.
+6. Explica qué adaptación fisiológica puede aportar la sesión.
+7. Indica si debo modificar la siguiente sesión.
+8. Sé crítico, preciso y utiliza los datos disponibles. No inventes métricas ausentes.
+
+Devuelve un análisis claro y práctico con:
+- Valoración global.
+- Cumplimiento del entrenamiento.
+- Lectura fisiológica.
+- Relación carga/recuperación.
+- Recomendación para las próximas 24-48 horas.`;
+}
+
+
+/* Portapapeles compatible con Safari iOS */
+async function copiarTextoIA(texto) {
+ if (!texto) return false;
+
+ try {
+  if (navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function") {
+   await navigator.clipboard.writeText(texto);
+   return true;
+  }
+ } catch (e) {
+  console.warn("Clipboard API no disponible:", e);
+ }
+
+ const temp = document.createElement("textarea");
+ if (!temp) return false;
+
+ temp.value = texto;
+ temp.style.position = "fixed";
+ temp.style.opacity = "0";
+ temp.style.left = "-9999px";
+
+ const parent = document.body;
+ if (!parent) return false;
+
+ parent.appendChild(temp);
+ temp.focus();
+ temp.select();
+ temp.setSelectionRange(0, temp.value.length);
+
+ let ok = false;
+
+ try {
+  ok = document.execCommand("copy");
+ } catch (e) {
+  console.error("Error copiando texto:", e);
+ }
+
+ parent.removeChild(temp);
+ return ok;
+}
+
+document.addEventListener("click", async e => {
+ const target = e.target;
+ if (!target || !target.closest) return;
+
+ const copy = target.closest("[data-copy-activity]");
+
+ if (copy) {
+  const index = Number(copy.dataset.copyActivity);
+  const a = Array.isArray(A) ? A[index] : null;
+
+  if (!a || (a.t !== "B" && a.t !== "C")) return;
+
+  const ok = await copiarTextoIA(activityAiPrompt(a));
+
+  if (ok) {
+   copy.textContent = "Copiado ✓";
+  } else {
+   alert("No se pudo copiar. Comprueba los permisos del portapapeles.");
+  }
+
+  return;
+ }
+
+ const toggle = target.closest("[data-toggle-analysis]");
+
+ if (toggle) {
+  const index = Number(toggle.dataset.toggleAnalysis);
+  const textarea = document.getElementById("ai-analysis-" + index);
+
+  if (textarea) {
+   textarea.style.display =
+    textarea.style.display === "none" ? "block" : "none";
+
+   if (textarea.style.display === "block") textarea.focus();
+  }
+
+  return;
+ }
+
+ const save = target.closest("[data-save-analysis]");
+
+ if (save) {
+  const index = Number(save.dataset.saveAnalysis);
+  const a = Array.isArray(A) ? A[index] : null;
+  const textarea = document.getElementById("ai-analysis-" + index);
+
+  if (!a || !textarea) return;
+
+  const value = textarea.value.trim();
+
+  try {
+   if (value) {
+    localStorage.setItem(aiActivityKey(a), value);
+   } else {
+    localStorage.removeItem(aiActivityKey(a));
+   }
+
+   let card = document.querySelector("#dc .coach-ia");
+
+   if (!card && value) {
+    const panel = textarea.closest(".ai-tools");
+
+    if (panel) {
+     card = document.createElement("div");
+
+     if (card) {
+      card.className = "card coach-ia";
+      panel.parentNode.insertBefore(card, panel);
+     }
+    }
+   }
+
+   if (card) {
+    card.innerHTML = value
+     ? `<h2>Resumen del entrenador</h2>
+        <p class="coach-ia-text ai-saved-text">${esc(value)}</p>`
+     : `<h2>Resumen del entrenador</h2>
+        <p class="coach-ia-text">Sin análisis guardado.</p>`;
+   }
+
+   save.textContent = "Guardado ✓";
+
+  } catch (err) {
+   console.error("Error guardando análisis:", err);
+   alert("No se pudo guardar el análisis en este navegador.");
+  }
+ }
+});
+
+
+/* =====================================================
+   COACH IA · PLANIFICACIÓN SEMANAL
+===================================================== */
+
+function weeklyAiPrompt() {
+ const inicio = addD(mon(HOY), 7);
+ const fin = addD(inicio, 6);
+
+ const desde = addD(HOY, -27);
+
+ const activities = Array.isArray(A)
+  ? A.filter(a => a && a.f >= desde && a.f <= HOY)
+  : [];
+
+ const semanas = [];
+
+ for (let i = 3; i >= 0; i--) {
+  const lunes = addD(mon(HOY), -7 * i);
+  const domingo = addD(lunes, 6);
+
+  const items = activities.filter(a =>
+   a.f >= lunes && a.f <= domingo
+  );
+
+  const run = items.filter(a => a.t === "C");
+  const ride = items.filter(a => a.t === "B");
+
+  const totalKm = items.reduce((s, a) =>
+   s + (Number(a.km) || 0), 0);
+
+  const horas = items.reduce((s, a) =>
+   s + (Number(a.s) || 0), 0) / 3600;
+
+  const tss = items.reduce((s, a) =>
+   s + (Number(a.tl) || 0), 0);
+
+  const runKm = run.reduce((s, a) =>
+   s + (Number(a.km) || 0), 0);
+
+  const rideKm = ride.reduce((s, a) =>
+   s + (Number(a.km) || 0), 0);
+  
+  const wellnessWeek = Array.isArray(W)
+   ? W.filter(x => x && x.f >= lunes && x.f <= domingo)
+      .slice(-1)[0] || {}
+   : {};
+
+  const weekCTL = wellnessWeek.ctl;
+  const weekATL = wellnessWeek.atl;
+
+  const weekTSB = weekCTL != null && weekATL != null
+   ? Number(weekCTL) - Number(weekATL)
+   : null;
+
+
+  semanas.push(
+   `${lunes} a ${domingo}
+Sesiones: ${items.length}
+Tiempo: ${n1(horas, 1)} h
+Distancia total: ${n1(totalKm, 1)} km
+Carrera: ${run.length} sesiones · ${n1(runKm, 1)} km
+Ciclismo: ${ride.length} sesiones · ${n1(rideKm, 1)} km
+TSS/carga acumulada: ${tss}`
+CTL: ${weekCTL ?? "—"}
+ATL: ${weekATL ?? "—"}
+TSB: ${weekTSB != null ? n1(weekTSB, 1) : "—"}
+  );
+ }
+
+ const wellness = Array.isArray(W)
+  ? W.filter(x => x && x.f && x.f <= HOY).slice(-1)[0] || {}
+  : {};
+
+ const ctl = wellness.ctl;
+ const atl = wellness.atl;
+
+ const tsb = ctl != null && atl != null
+  ? Number(ctl) - Number(atl)
+  : null;
+
+ const whoop = whoopRows()
+  .filter(x => x && x.date && x.date <= HOY)
+  .slice(-7);
+
+ const recoveryText = whoop.length
+  ? whoop.map(x =>
+     `${x.date}: recuperación ${x.recovery ?? "—"}%, sueño ${x.sleep ?? "—"}%, strain ${x.strain ?? "—"}`
+    ).join("\n")
+  : "Sin registros recientes.";
+
+ return `Actúa como mi entrenador personal de resistencia, especializado en ciclismo gravel y carrera a pie.
+
+PERFIL FIJO
+- Atleta: Iván.
+- Peso: 73 kg.
+- FTP: 232 W.
+- LTHR: 172 bpm.
+- Objetivo: 114 Gravel Race Express.
+- Fecha del objetivo: 7 de marzo de 2027.
+
+CONTEXTO DE CARGA · ÚLTIMAS 4 SEMANAS
+${semanas.join("\n\n")}
+
+ESTADO ACTUAL DE FITNESS
+CTL: ${ctl ?? "No disponible"}
+ATL: ${atl ?? "No disponible"}
+TSB: ${tsb != null ? n1(tsb, 1) : "No disponible"}
+
+RECUPERACIÓN WHOOPSIM · ÚLTIMOS 7 REGISTROS
+${recoveryText}
+
+DISPONIBILIDAD SEMANAL OBLIGATORIA
+- Martes: carrera.
+- Jueves: carrera.
+- Viernes: bicicleta.
+- Sábado: bicicleta.
+- Domingo: bicicleta.
+- Lunes y miércoles: descanso o recuperación según convenga.
+- Máximo 2 días duros por semana.
+- Distribuye inteligentemente la intensidad y el volumen.
+- Prioriza la progresión sostenible y la recuperación.
+
+SEMANA QUE DEBES PLANIFICAR
+Desde ${inicio} hasta ${fin}.
+
+OBJETIVO DEL PLAN
+Diseña una semana de entrenamiento individualizada que permita progresar hacia la 114 Gravel Race Express del 7 de marzo de 2027.
+
+Ten en cuenta:
+1. Evolución de volumen y carga durante las últimas cuatro semanas.
+2. CTL, ATL y TSB actuales.
+3. Recuperación reciente de WhoopSim.
+4. Distribución de sesiones de carrera y bicicleta.
+5. Máximo de dos estímulos duros semanales.
+6. Progresión de resistencia específica para gravel.
+7. Recuperación suficiente entre sesiones exigentes.
+8. Volumen realista y sostenible.
+
+FORMATO DE RESPUESTA: ESTRICTAMENTE OBLIGATORIO
+
+Devuelve DIRECTAMENTE el plan, sin introducciones, explicaciones, comentarios, tablas ni conclusiones.
+
+Cada entrenamiento debe comenzar con una cabecera EXACTA:
+
+=== YYYY-MM-DD | Run | Título ===
+
+o:
+
+=== YYYY-MM-DD | Ride | Título ===
+
+Debajo de cada cabecera utiliza exclusivamente sintaxis compatible con el Workout Builder de intervals.icu.
+
+Ejemplo:
+
+=== 2026-12-22 | Run | Umbral controlado ===
+Calentamiento
+-20m Z1
+Intensidad 3x
+-12m 95% FTP
+-4m Z1
+Enfriamiento
+-10m Z1
+
+Ejemplo de bicicleta:
+
+=== 2026-12-25 | Ride | Resistencia Z2 ===
+Calentamiento
+-15m Z1
+-90m Z2
+Enfriamiento
+-10m Z1
+
+REGLAS DE FORMATO
+- Utiliza Calentamiento y Enfriamiento.
+- Utiliza bloques de intensidad con repeticiones cuando corresponda.
+- Utiliza duraciones explícitas: -20m, -12m, -4m.
+- Utiliza zonas o porcentajes de FTP: Z1, Z2, 95% FTP, etc.
+- Para carrera, utiliza objetivos de ritmo o zonas apropiadas cuando estén disponibles.
+- No incluyas sesiones de gimnasio.
+- No incluyas texto fuera de las sesiones.
+- No añadas Markdown ni bloques de código.
+- No inventes datos históricos.
+- Respeta las fechas y los días de disponibilidad.
+
+La respuesta debe poder copiarse directamente a mi botón Importar plan y ser procesada por actualizar.py sin modificaciones.`;
+}
+
+
+document.addEventListener("click", async e => {
+ const target = e.target;
+ if (!target || !target.closest) return;
+
+ const button = target.closest("[data-copy-weekly]");
+ if (!button) return;
+
+ const texto = weeklyAiPrompt();
+ const ok = await copiarTextoIA(texto);
+
+ if (ok) {
+  button.textContent = "Copiado ✓";
+
+  if (typeof window.setTimeout === "function") {
+   window.setTimeout(() => {
+    if (button) button.textContent = "Copiar resumen semanal";
+   }, 2200);
+  }
+ } else {
+  alert("No se pudo copiar el resumen semanal.");
+ }
+});
+
+ 
 </script></body></html>
