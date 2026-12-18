@@ -2960,100 +2960,65 @@ def _wellness_7d_summary(wellness_detail, day):
     }
 
 
-def _generate_post_workout_comment(context, zonas_atleta=None):
-    if not GEMINI_API_KEY:
-        raise RuntimeError("No está definida GEMINI_API_KEY.")
 
-    system_prompt = (
-        "Eres el entrenador personal de Iván. Analiza una sesión Run o Ride "
-        "con criterio deportivo conservador.\n"
-        "Devuelve exclusivamente JSON válido con exactamente estas claves:\n"
-        "{\"resumen\":\"2-3 párrafos breves en español\","
-        "\"fatiga\":\"baja|media|alta\",\"cumplimiento\":85}\n"
-        "Valora ejecución, ritmo/vatios respecto al objetivo planificado "
-        "y recuperación. Utiliza los streams y tiempos en zonas. "
-        "No inventes datos ausentes.\n"
-        "Recovery Score >= 50% es verde/normal.\n"
-        "ZONAS Y UMBRALES REALES DEL ATLETA:\n"
-        + json.dumps(zonas_atleta or {}, ensure_ascii=False)
-        + "\nUtiliza estos valores para interpretar la sesión. "
-        "No sustituyas los umbrales ausentes por valores fijos."
-    )
+    # Hasta 2 generaciones completas si Gemini devuelve JSON mal formado.
+    for generation_attempt in range(1, 3):
+        result = _gemini_urlopen(request)
+        candidates = result.get("candidates") or []
 
-    context["zonasAtleta"] = zonas_atleta or {}
+        parts = (
+            (candidates[0].get("content") or {}).get("parts") or []
+            if candidates else []
+        )
 
-    payload = {
-        "systemInstruction": {
-            "parts": [{"text": system_prompt}]
-        },
-        "contents": [{
-            "role": "user",
-            "parts": [{
-                "text": (
-                    "Devuelve el objeto JSON solicitado para esta sesión:\n"
-                    + json.dumps(
-                        context, ensure_ascii=False,
-                        separators=(",", ":")
-                    )
-                )
-            }]
-        }],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 700
-        }
-    }
+        raw = "".join(
+            safe_text(part.get("text"))
+            for part in parts if isinstance(part, dict)
+        ).strip()
 
-    request = urllib.request.Request(
-        GEMINI_URL,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": GEMINI_API_KEY,
-            "User-Agent": "training-dashboard-gemini/1.0"
-        },
-        method="POST"
-    )
+        if not raw:
+            raise ValueError("Gemini devolvió una respuesta vacía.")
 
-    result = _gemini_urlopen(request)
-    candidates = result.get("candidates") or []
-    parts = (
-        (candidates[0].get("content") or {}).get("parts") or []
-        if candidates else []
-    )
+        try:
+            coach = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            if generation_attempt == 2:
+                raise
 
-    raw = "".join(
-        safe_text(part.get("text"))
-        for part in parts if isinstance(part, dict)
-    ).strip()
+            print(
+                f"Aviso: Gemini devolvió JSON incompleto "
+                f"({exc}); nueva generación 2/2 en 5 s.",
+                file=sys.stderr
+            )
+            time.sleep(5)
+            continue
 
-    if not raw:
-        raise ValueError("Gemini devolvió una respuesta vacía.")
+        if not isinstance(coach, dict) or set(coach) != {
+            "resumen", "fatiga", "cumplimiento"
+        }:
+            raise ValueError("JSON Coach IA: claves no válidas.")
 
-    coach = json.loads(raw)
+        if (
+            not isinstance(coach["resumen"], str)
+            or not coach["resumen"].strip()
+        ):
+            raise ValueError("JSON Coach IA: resumen vacío.")
 
-    if not isinstance(coach, dict) or set(coach) != {
-        "resumen", "fatiga", "cumplimiento"
-    }:
-        raise ValueError("JSON Coach IA: claves no válidas.")
+        if coach["fatiga"] not in ("baja", "media", "alta"):
+            raise ValueError("JSON Coach IA: fatiga no válida.")
 
-    if not isinstance(coach["resumen"], str) or not coach["resumen"].strip():
-        raise ValueError("JSON Coach IA: resumen vacío.")
+        if (
+            isinstance(coach["cumplimiento"], bool)
+            or not isinstance(coach["cumplimiento"], (int, float))
+            or not 0 <= coach["cumplimiento"] <= 100
+        ):
+            raise ValueError("JSON Coach IA: cumplimiento no válido.")
 
-    if coach["fatiga"] not in ("baja", "media", "alta"):
-        raise ValueError("JSON Coach IA: fatiga no válida.")
+        coach["cumplimiento"] = int(round(coach["cumplimiento"]))
+        coach["resumen"] = coach["resumen"].strip()
 
-    if (
-        isinstance(coach["cumplimiento"], bool)
-        or not isinstance(coach["cumplimiento"], (int, float))
-        or not 0 <= coach["cumplimiento"] <= 100
-    ):
-        raise ValueError("JSON Coach IA: cumplimiento no válido.")
+        return coach
 
-    coach["cumplimiento"] = int(round(coach["cumplimiento"]))
-    coach["resumen"] = coach["resumen"].strip()
-
-    return coach
 
 
 def generate_post_workout_comments(
