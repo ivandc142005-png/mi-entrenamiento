@@ -1940,6 +1940,7 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
   ${pw}${sp}${lapsBox(a,S)}${comparar(a)}
   ${box("Notas originales de intervals.icu",notaLimpia?`<p style="margin:0">${esc(notaLimpia)}</p>`:'<span class="k">Sin notas en esta actividad.</span>')}
   `;
+}
 const abrir=i=>{Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});Object.keys(activityCharts||{}).forEach(k=>delete activityCharts[k]);const content=document.getElementById("dc"),drawer=document.getElementById("dr");if(!content||!drawer||!A[i])return;content.innerHTML=detalle2(A[i]);drawer.scrollTop=0;if(document.body)document.body.classList.add("open");if(typeof requestAnimationFrame==="function")requestAnimationFrame(()=>renderActivityCharts(A[i]))},cerrar=()=>{if(document.body)document.body.classList.remove("open")};
 document.addEventListener("click",e=>{const target=e.target;if(!target||!target.closest)return;const planEl=target.closest("[data-plan]");if(planEl){openPlanFromButton(planEl);return}const el=target.closest("[data-a]");if(el)abrir(+el.dataset.a)});
 const overlayElement=document.getElementById("ov"),closeButton=document.getElementById("x");if(overlayElement)overlayElement.onclick=cerrar;if(closeButton)closeButton.onclick=cerrar;document.addEventListener("keydown",e=>{if(e.key==="Escape")cerrar()});
