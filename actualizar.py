@@ -1421,14 +1421,12 @@ def merge_saved_weeks(plan, saved_plan, target_monday):
     return plan
 
 
-def _delete_autoplan_events(today):
-    """Elimina eventos futuros generados por este script en las próximas dos semanas."""
-    monday = today - datetime.timedelta(days=today.weekday())
-    last_day = monday + datetime.timedelta(days=14)
+def _delete_autoplan_events(oldest, newest):
+    """Elimina únicamente eventos [AutoPlan] dentro del rango del nuevo plan."""
 
     query = urllib.parse.urlencode({
-        "oldest": monday.isoformat(),
-        "newest": last_day.isoformat(),
+        "oldest": oldest,
+        "newest": newest,
     })
 
     existing = api(f"/athlete/{ATHLETE}/events?{query}")
@@ -1454,7 +1452,8 @@ def _delete_autoplan_events(today):
         if not day:
             continue
 
-        if day < today.isoformat() or day > last_day.isoformat():
+        # Protección adicional: nunca borrar fuera del rango autorizado.
+        if day < oldest or day > newest:
             continue
 
         full = api(
@@ -1493,6 +1492,7 @@ def _delete_autoplan_events(today):
         deleted += 1
 
     return deleted
+
 
 
 def sync_weekly_plan(plan, today, week_start=None):
@@ -1580,8 +1580,31 @@ def sync_weekly_plan(plan, today, week_start=None):
 
             desired.append(payload)
 
-    # Primero se eliminan los eventos anteriores y después se crean los nuevos.
-    deleted = _delete_autoplan_events(today)
+    
+# Calcular el rango exacto de fechas del plan generado por Gemini.
+fechas_nuevas = [
+    payload["start_date_local"][:10]
+    for payload in desired
+]
+
+deleted = 0
+
+if fechas_nuevas:
+    fecha_inicio = min(fechas_nuevas)
+    fecha_fin = max(fechas_nuevas)
+
+    # Protección absoluta: nunca borrar hoy ni fechas anteriores.
+    tomorrow = (today + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+
+    oldest = max(fecha_inicio, tomorrow)
+    newest = fecha_fin
+
+    # Solo borrar si existe un rango futuro válido.
+    if oldest <= newest:
+        deleted = _delete_autoplan_events(oldest, newest)
+
+# Después se crean los nuevos eventos.
+
 
     created = errors = 0
 
