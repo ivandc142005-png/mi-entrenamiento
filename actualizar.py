@@ -297,6 +297,229 @@ def hr_zones(hr):
         zones[idx]+=1
     return [round(x/60,1) for x in zones]
 
+
+def _zone_ranges(config):
+    """Extrae límites de zonas desde la configuración real de intervals.icu."""
+    candidates = []
+
+    def visit(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                normalized = re.sub(r"[^a-z]", "", str(key).lower())
+                if normalized in ("zones", "zoneranges", "ranges") and isinstance(child, list):
+                    parsed = []
+                    for item in child:
+                        if isinstance(item, dict):
+                            low = number(item, "min", "low", "lower", "from", "start")
+                            high = number(item, "max", "high", "upper", "to", "end")
+                            if low is not None or high is not None:
+                                parsed.append((low, high))
+                        elif isinstance(item, (int, float)) and math.isfinite(float(item)):
+                            parsed.append((None, float(item)))
+                    if parsed:
+                        candidates.append(parsed)
+                visit(child)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    visit(config)
+
+    if not candidates:
+        return []
+
+    ranges = candidates[0]
+
+    if all(high is None for _low, high in ranges):
+        lows = sorted(low for low, _high in ranges if low is not None)
+        return [
+            (lows[i], lows[i + 1] if i + 1 < len(lows) else None)
+            for i in range(len(lows))
+        ]
+
+    return sorted(
+        ranges,
+        key=lambda pair: float("-inf") if pair[0] is None else pair[0]
+    )[:5]
+
+
+def _zone_from_measure(value, config):
+    """Clasifica una métrica usando los límites reales configurados."""
+    if value is None:
+        return None
+
+    try:
+        value = float(value)
+        if not math.isfinite(value) or value < 0:
+            return None
+    except (TypeError, ValueError):
+        return None
+
+    ranges = _zone_ranges(config)
+
+    for index, (low, high) in enumerate(ranges[:5], 1):
+        if low is not None and value < low:
+            continue
+        if high is None or value <= high:
+            return index
+
+    return min(len(ranges), 5) if ranges else None
+
+
+def _interval_zone(interval, sport, zonas_atleta):
+    """Prioriza la zona del intervalo; si falta, calcula con las zonas reales."""
+    raw_zone = interval.get("zone")
+
+    if isinstance(raw_zone, dict):
+        raw_zone = (
+            raw_zone.get("name")
+            or raw_zone.get("zone")
+            or raw_zone.get("id")
+        )
+
+    match = re.search(r"(?:^|\D)([1-7])(?:\D|$)", safe_text(raw_zone))
+
+    if match:
+        return min(5, int(match.group(1)))
+
+    settings = (zonas_atleta or {}).get(sport) or {}
+
+    if sport == "Ride":
+        options = [
+            (("average_watts", "watts"), "power_zones"),
+            (("average_heartrate", "average_hr", "heartrate"), "hr_zones")
+        ]
+    else:
+        options = [
+            (("average_heartrate", "average_hr", "heartrate"), "hr_zones"),
+            (("average_watts", "watts"), "power_zones")
+        ]
+
+    for metric_keys, config_key in options:
+        value = number(interval, *metric_keys)
+        zone = _zone_from_measure(value, settings.get(config_key))
+
+        if zone is not None:
+            return zone
+
+    return None
+
+
+def activity_blocks(intervals, streams, sport, zonas_atleta):
+    """Devuelve bloques compactos [duración_segundos, zona_1_a_5]."""
+
+    blocks = []
+    accepted_types = {"WORK", "RECOVERY", "LAP", "LAPS", "INTERVAL"}
+
+    for interval in intervals or []:
+        if not isinstance(interval, dict):
+            continue
+
+        kind = safe_text(interval.get("type")).upper()
+
+        if kind not in accepted_types:
+            continue
+
+        duration = number(
+            interval,
+            "moving_time",
+            "duration",
+            "elapsed_time"
+        )
+
+        if duration is None:
+            start = int(number(interval, "start_index", default=0) or 0)
+            end = int(number(interval, "end_index", default=start) or start)
+
+            times = streams.get("time") or []
+
+            if times and 0 <= start < len(times) and 0 <= end < len(times):
+                try:
+                    duration = float(times[end]) - float(times[start])
+                except (TypeError, ValueError):
+                    duration = None
+
+            if duration is None:
+                duration = end - start
+
+        zone = _interval_zone(interval, sport, zonas_atleta)
+
+        if duration and duration > 0 and zone is not None:
+            blocks.append([int(round(duration)), int(zone)])
+
+    if blocks:
+        return blocks
+
+    # Rodaje continuo: agrupar el stream cuando cambia la zona.
+    if sport == "Ride":
+        values = streams.get("watts") or []
+        config = ((zonas_atleta or {}).get("Ride") or {}).get("power_zones")
+
+        if not values:
+            values = streams.get("heartrate") or []
+            config = ((zonas_atleta or {}).get("Ride") or {}).get("hr_zones")
+    else:
+        values = streams.get("heartrate") or []
+        config = ((zonas_atleta or {}).get("Run") or {}).get("hr_zones")
+
+        if not values:
+            values = streams.get("watts") or []
+            config = ((zonas_atleta or {}).get("Run") or {}).get("power_zones")
+
+    if not values or not config:
+        return []
+
+    times = streams.get("time") or []
+    segments = []
+
+    for index, raw in enumerate(values):
+        zone = _zone_from_measure(raw, config)
+
+        if zone is None:
+            continue
+
+        duration = 1.0
+
+        if index < len(times) - 1:
+            try:
+                delta = float(times[index + 1]) - float(times[index])
+
+                if math.isfinite(delta) and 0 < delta <= 10:
+                    duration = delta
+            except (TypeError, ValueError):
+                pass
+
+        if segments and segments[-1][1] == zone:
+            segments[-1][0] += duration
+        else:
+            segments.append([duration, zone])
+
+    # Los tramos inferiores a 60 segundos se absorben en el anterior.
+    merged = []
+
+    for duration, zone in segments:
+        if merged and duration < 60:
+            merged[-1][0] += duration
+        else:
+            merged.append([duration, zone])
+
+    # Si el primer tramo es corto, se absorbe en el siguiente.
+    if len(merged) > 1 and merged[0][0] < 60:
+        merged[1][0] += merged[0][0]
+        merged.pop(0)
+
+    # El último tramo corto se absorbe en el anterior.
+    if len(merged) > 1 and merged[-1][0] < 60:
+        merged[-2][0] += merged[-1][0]
+        merged.pop()
+
+    return [
+        [int(round(duration)), int(zone)]
+        for duration, zone in merged
+        if duration >= 60
+    ]
+
+
 def stat(values, start, end, digits=0):
     if not values or end <= start: return [None,None,None]
     vals=[]
@@ -307,24 +530,54 @@ def stat(values, start, end, digits=0):
     if not vals: return [None,None,None]
     return [round(sum(vals)/len(vals),digits),round(min(vals),digits),round(max(vals),digits)]
 
-def laps_for(aid, streams):
-    try: payload=api(f"/activity/{urllib.parse.quote(str(aid))}/intervals")
-    except Exception as exc:
-        print(f"Aviso: no se pudieron descargar intervalos de {aid}: {exc}", file=sys.stderr); return []
-    intervals=payload.get("icu_intervals",[]) if isinstance(payload,dict) else []
-    rows=[]
-    for idx, lap in enumerate(intervals[:60],1):
-        label=safe_text(lap.get("label")) or f"Int. {idx}"
-        if lap.get("type"): label += " · " + safe_text(lap["type"]).lower()
-        start=int(number(lap,"start_index",default=0) or 0)
-        end=int(number(lap,"end_index",default=start) or start)
-        row=[label,int(number(lap,"moving_time",default=0) or 0),round(number(lap,"distance",default=0) or 0)]
-        row += stat(streams.get("velocity_smooth"),start,end,2)
-        row += stat(streams.get("watts"),start,end,0)
-        row += stat(streams.get("heartrate"),start,end,0)
-        row += stat(streams.get("cadence"),start,end,0)
+
+def laps_for(aid, streams, intervals=None):
+    if intervals is None:
+        try:
+            payload = api(
+                f"/activity/{urllib.parse.quote(str(aid))}/intervals"
+            )
+            intervals = (
+                payload.get("icu_intervals", [])
+                if isinstance(payload, dict)
+                else payload if isinstance(payload, list) else []
+            )
+        except Exception as exc:
+            print(
+                f"Aviso: no se pudieron descargar intervalos de {aid}: {exc}",
+                file=sys.stderr
+            )
+            return []
+
+    rows = []
+
+    for idx, lap in enumerate(intervals[:60], 1):
+        if not isinstance(lap, dict):
+            continue
+
+        label = safe_text(lap.get("label")) or f"Int. {idx}"
+
+        if lap.get("type"):
+            label += " · " + safe_text(lap["type"]).lower()
+
+        start = int(number(lap, "start_index", default=0) or 0)
+        end = int(number(lap, "end_index", default=start) or start)
+
+        row = [
+            label,
+            int(number(lap, "moving_time", default=0) or 0),
+            round(number(lap, "distance", default=0) or 0)
+        ]
+
+        row += stat(streams.get("velocity_smooth"), start, end, 2)
+        row += stat(streams.get("watts"), start, end, 0)
+        row += stat(streams.get("heartrate"), start, end, 0)
+        row += stat(streams.get("cadence"), start, end, 0)
+
         rows.append(row)
+
     return rows
+
 
 def parse_gym_description(description):
     """Lee el formato por bloques que exporta Bevel en description.
@@ -2288,14 +2541,68 @@ for activity_index, a in enumerate(activities):
         continue
     f=date_of(a); typ=activity_type(a.get("type","")); seconds=int(number(a,"moving_time",default=0) or 0)
     key=f"{f}|{typ}|{seconds}"
-    try: s=get_streams(act_id)
+    
+    try:
+        s = get_streams(act_id)
+        stream_count += 1
     except Exception as exc:
-        print(f"Aviso: streams no disponibles para {a.get('name')}: {exc}",file=sys.stderr); continue
-    stream_count+=1
+        print(
+            f"Aviso: streams no disponibles para {a.get('name')}: {exc}",
+            file=sys.stderr
+        )
+        s = {}
+
+    # Recuperar los intervalos reales, evitando otra petición si vienen
+    # incluidos en la actividad principal.
+    icu_intervals = a.get("icu_intervals")
+
+    if not isinstance(icu_intervals, list):
+        try:
+            interval_payload = api(
+                f"/activity/{urllib.parse.quote(str(act_id))}/intervals"
+            )
+
+            if isinstance(interval_payload, dict):
+                icu_intervals = interval_payload.get("icu_intervals", [])
+            elif isinstance(interval_payload, list):
+                icu_intervals = interval_payload
+            else:
+                icu_intervals = []
+
+        except Exception as exc:
+            print(
+                f"Aviso: intervalos no disponibles para {act_id}: {exc}",
+                file=sys.stderr
+            )
+            icu_intervals = []
+
     if f >= (now-datetime.timedelta(days=2)).isoformat():
         coach_streams[str(act_id)]=s
-    lap_rows=laps_for(act_id,s)
-    if lap_rows: laps[key]=lap_rows
+    
+    lap_rows = laps_for(act_id, s, icu_intervals)
+
+    if lap_rows:
+        laps[key] = lap_rows
+
+    # Guardar bloques ejecutados reales en la columna 18 de cada actividad.
+    if typ in ("B", "C"):
+        sport_name = "Ride" if typ == "B" else "Run"
+
+        blocks = activity_blocks(
+            icu_intervals,
+            s,
+            sport_name,
+            zonas_atleta
+        )
+
+        activity_row = activity_rows_by_id.get(str(act_id))
+
+        if activity_row is not None:
+            while len(activity_row) <= 18:
+                activity_row.append(None)
+
+            activity_row[18] = blocks
+
 
     hr=s.get("heartrate",[]); watts=s.get("watts",[])
     is_recent=activity_index < MAX_STREAM_ACTIVITIES
