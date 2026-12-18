@@ -942,6 +942,7 @@ function openRecoveryDetail(){
    :null;
  
  const recTone=recoveryTone(score);
+ const ringColor=recoveryColor(score);
  
  let insightTitle="Sin datos suficientes";
  let insightText="WhoopSim no dispone de una puntuación válida para esta fecha.";
@@ -1082,7 +1083,7 @@ function hoyHtml(){
  o+=`<div class="card"><h2>Carga semanal</h2><svg viewBox="0 0 640 190">${ks.map((k,i)=>{let y=160;return`<g>${["B","C","G","O"].map(t=>{const hh=wk[k][t]/mx*140;y-=hh;return`<rect x="${30+i*100}" y="${y}" width="60" height="${hh}" rx="6" fill="${TC[t]}"/>`}).join("")}<text x="${60+i*100}" y="180" text-anchor="middle" class="t">${fF(k)}</text><text x="${60+i*100}" y="${y-6}" text-anchor="middle" class="t">${tt(k)}</text></g>`}).join("")}</svg><div class="leg">${["B","C","G","O"].map(t=>`<span><i style="background:${TC[t]}"></i>${TN[t]}</span>`).join("")}</div></div>`;
  return o}
 // ===== Planificación: eventos originales de intervals.icu =====
-const ALTURA_ZONA=[28,46,64,82,100,100];
+const ALTURA_ZONA=[25,45,65,85,100];
 
 const eventosPlan=()=>asArray(PLAN.semanas).flatMap(semana=>
  Object.entries(asObject(semana&&semana.dias)).flatMap(([fecha,eventos])=>
@@ -1100,11 +1101,18 @@ const pasosPlan=p=>asArray(
  p&&p.workout_doc&&p.workout_doc.steps
 );
 
-
 function planZoneColor(zona){
- const z=Math.max(1,Math.min(6,Number(zona)||1));
- return ["#a7a9b0","#3898f5","#28b879","#f0b84b","#ed784f","#a78bfa"][z-1];
+ const z=Math.max(1,Math.min(5,Number(zona)||1));
+
+ return [
+  "#9ca3af", // Z1: gris
+  "#3b82f6", // Z2: azul
+  "#22c55e", // Z3: verde
+  "#f59e0b", // Z4: naranja
+  "#ef4444"  // Z5: rojo
+ ][z-1];
 }
+
 
 // Busca las zonas reales guardadas en datos.js.
 // Admite zonasAtleta tanto en DATOS como en cfg.
@@ -1200,6 +1208,24 @@ function textoPasoPlan(st){
 // Interpreta objetivos escritos como vatios, %FTP, pulso, %LTHR,
 // ritmo o zona explícita.
 function planTargetZone(st,texto){
+ const t=String(texto||st&&st.text||"");
+
+ // Los porcentajes tienen prioridad sobre las zonas
+ // calculadas a partir de otros campos del paso.
+ const pctMatch=t.match(
+  /(\d+(?:[.,]\d+)?)\s*%\s*(?:FTP|LTHR)?/i
+ );
+
+ if(pctMatch){
+  const pct=Number(pctMatch[1].replace(",","."));
+
+  if(pct<56)return 1;
+  if(pct<=75)return 2;
+  if(pct<=90)return 3;
+  if(pct<=105)return 4;
+  return 5;
+ }
+
  const power=asObject(st&&st.power);
 
  if(power.units==="power_zone"&&power.value!=null){
@@ -1210,42 +1236,41 @@ function planTargetZone(st,texto){
   const v=power.start!=null&&power.end!=null
    ?(Number(power.start)+Number(power.end))/2
    :Number(power.value);
+
   return planZoneFor("power",v);
  }
-
- const t=String(texto||st&&st.text||"");
 
  const explicit=t.match(/\bZ\s*([1-5])\b/i);
  if(explicit)return Number(explicit[1]);
 
- // Conversión directa de porcentajes a zonas.
- // Se aplica a %, % FTP y % LTHR.
- let pctMatch=t.match(/(\d+(?:[.,]\d+)?)\s*%\s*(?:FTP|LTHR)?\b/i);
- if(pctMatch){
-  const pct=Number(pctMatch[1].replace(",","."));
-  return pct<56?1:pct<=75?2:pct<=90?3:pct<=105?4:5;
+ let m=t.match(
+  /(\d+(?:[.,]\d+)?)\s*(?:-|–|a)\s*(\d+(?:[.,]\d+)?)\s*W\b/i
+ );
+
+ if(m){
+  return planZoneFor(
+   "power",
+   (Number(m[1].replace(",","."))+Number(m[2].replace(",",".")))/2
+  );
  }
 
- let m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:-|–|a)\s*(\d+(?:[.,]\d+)?)\s*W\b/i);
- if(m)return planZoneFor("power",(Number(m[1].replace(",","."))+Number(m[2].replace(",",".")))/2);
+ m=t.match(
+  /(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i
+ );
 
- m=t.match(/(\d+(?:[.,]\d+)?)\s*%\s*FTP\b/i);
- if(m)return planZoneFor("power",(Number(C.ftp)||232)*Number(m[1].replace(",","."))/100);
-
- m=t.match(/(\d+(?:[.,]\d+)?)\s*%\s*LTHR\b/i);
- if(m)return planZoneFor("hr",(Number(C.lthr)||172)*Number(m[1].replace(",","."))/100);
-
- m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:-|–|a)\s*(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i);
- if(m)return planZoneFor("hr",(Number(m[1].replace(",","."))+Number(m[2].replace(",",".")))/2);
-
- m=t.match(/(\d+(?:[.,]\d+)?)\s*(?:bpm|ppm|lpm)\b/i);
- if(m)return planZoneFor("hr",Number(m[1].replace(",",".")));
+ if(m){
+  return planZoneFor("hr",Number(m[1].replace(",",".")));
+ }
 
  // Ritmo.
- m=t.match(/(\d{1,2}):(\d{2})\s*(?:-|–|a)\s*(\d{1,2}):(\d{2})\s*(?:\/km)?/i);
+ m=t.match(
+  /(\d{1,2}):(\d{2})\s*(?:-|–|a)\s*(\d{1,2}):(\d{2})\s*(?:\/km)?/i
+ );
+
  if(m){
   const a=Number(m[1])*60+Number(m[2]);
   const b=Number(m[3])*60+Number(m[4]);
+
   return planZoneFor("pace",(a+b)/2);
  }
 
@@ -1377,11 +1402,13 @@ function planSegments(plan){
 
  return out.map(x=>{
   const zona=x.zona;
+  const z=Math.max(1,Math.min(5,Number(zona)||1));
+ 
   return {
    sec:x.sec,
    min:x.sec/60,
-   color:zona?planZoneColor(zona):"#8e96a8",
-   alto:zona?ALTURA_ZONA[Math.max(1,Math.min(6,zona))-1]:28,
+   color:zona?planZoneColor(z):"#9ca3af",
+   alto:zona?ALTURA_ZONA[z-1]:25,
    texto:x.texto
   };
  });
@@ -1435,69 +1462,37 @@ function plansSection(sport){
  <div class="plan-list">${list.map(planCardHtml).join("")}</div>`;
 }
 
-
-// Genera el resumen textual de los pasos del entrenamiento.
-// Mantiene los bloques agrupados y muestra sus repeticiones.
-function planStepHtml(st){
- const hijos=asArray(st&&st.steps);
- const texto=textoPasoPlan(st);
- const zona=planTargetZone(st,st&&st.text);
-
- // Recupera la intensidad porcentual original.
- const intensidad=String(st&&st.text||"").match(
-  /\d+(?:[.,]\d+)?\s*%\s*(?:FTP|LTHR)?/i
- );
-
- // Añade la zona sin duplicarla si ya viene explícita.
- const textoFinal=zona
-  ? intensidad
-    ? `${textoPasoPlan({...st,text:""}).trim()} · Z${zona} (${intensidad[0].trim()})`
-    : texto
-  : texto;
-
- const reps=Number(st&&st.reps)>1
-  ?` · ${Math.floor(Number(st.reps))} repeticiones`
-  :"";
-
- const contenido=hijos.length
-  ?hijos.map(planStepHtml).join("")
-  :"";
-
- return `<div class="plan-block">
-  ${textoFinal||hijos.length===0
-   ?`<p>${esc(textoFinal||"Objetivo no especificado")}${reps}</p>`
-   :""
-  }
-  ${contenido}
- </div>`;
-}
-
-
 function planDetailHtml(plan){
- const steps=pasosPlan(plan);
- const descripcion=plan.description??plan.descripcion??plan.descripcion_editor??"";
-
- const contenido=steps.length
-  ?steps.map(planStepHtml).join("")
-  :"";
+ const descripcion=
+  plan.description??
+  plan.descripcion??
+  plan.descripcion_editor??
+  "";
 
  return `<div class="row" style="align-items:center;gap:9px">
- ${obtenerIconoDeporte(plan.deporte,"lg")}
- <span class="bd" style="color:${TC[plan.deporte]}">
- Plan · ${TN[plan.deporte]||"Otro"}
- </span>
- </div>
- <h1 style="margin-top:8px">${esc(plan.titulo||"Entrenamiento")}</h1>
- <div class="k">${fL(plan.fecha)} · ${esc(plan.duracion||"—")}
- · Carga ${plan.carga??plan.carga_estimada??"—"}</div>
- ${planBar(plan,true)}
- ${contenido?`<div class="card">
-  <div class="plan-blocks">${contenido}</div>
- </div>`:""}
- <div class="plan-notes">
-  <h2>Descripción original de intervals.icu</h2>
-  <p style="white-space:pre-wrap">${esc(descripcion)||"Sin descripción original."}</p>
- </div>`;
+  ${obtenerIconoDeporte(plan.deporte,"lg")}
+  <span class="bd" style="color:${TC[plan.deporte]}">
+   Plan · ${TN[plan.deporte]||"Otro"}
+  </span>
+  </div>
+
+  <h1 style="margin-top:8px">
+   ${esc(plan.titulo||"Entrenamiento")}
+  </h1>
+
+  <div class="k">
+   ${fL(plan.fecha)} · ${esc(plan.duracion||"—")}
+   · Carga ${plan.carga??plan.carga_estimada??"—"}
+  </div>
+
+  ${planBar(plan,true)}
+
+  <div class="plan-notes">
+   <h2>Descripción original de intervals.icu</h2>
+   <p style="white-space:pre-wrap">
+    ${esc(descripcion)||"Sin descripción original."}
+   </p>
+  </div>`;
 }
 
 function openPlanFromButton(el){
