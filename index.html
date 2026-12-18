@@ -481,7 +481,12 @@ const mean=a=>{a=asArray(a).map(Number).filter(Number.isFinite);return a.reduce(
 const asArray=v=>Array.isArray(v)?v:[],asObject=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{},safeValues=v=>Array.isArray(v)?v:Object.values(asObject(v)),maxOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.max.apply(null,a):fallback},minOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.min.apply(null,a):fallback};
 const HOY=iso(new Date()),esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const W=(()=>{const base=safeValues(D.bienestar).map(r=>Array.isArray(r)?({f:r[0],ctl:r[1],atl:r[2],rhr:r[3],hrv:r[4],sue:r[5],vo2:r[7],pasos:r[8],peso:r[9]}):({...asObject(r),f:r&& (r.date??r.f),rhr:r&&(r.restingHR??r.rhr),sue:r&&(r.sleepHours??(r.sleepSecs!=null?Number(r.sleepSecs)/3600:null)),vo2:r&&(r.vo2max??r.vo2)})).filter(x=>x&&x.f);const detailed=safeValues(D.bienestarDetallado).filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>{const z=asObject(x),q=asObject(z.source||z.raw||z);const pick=(...ks)=>{for(const k of ks){const v=z[k]??q[k];if(v!==undefined&&v!==null&&v!=="")return v}return null};return {...z,f:z.date??z.f,ctl:z.ctl,atl:z.atl,rhr:z.restingHR??z.rhr,hrv:z.hrv,sue:z.sleepHours??(z.sleepSecs!=null?Number(z.sleepSecs)/3600:null),sc:z.sleepScore??z.sc,vo2:z.vo2max,pasos:z.steps??z.pasos,peso:z.weight??z.peso,sleepSecs:pick("sleepSecs","SleepSecs"),timeInBedSecs:pick("timeInBedSecs","TimeInBedSecs","timeInBed"),remSecs:pick("remSecs","REMSleep","remSleepSecs","REMSeconds"),deepSecs:pick("deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs"),lightSecs:pick("lightSecs","LightSleep","lightSleepSecs","LightSleepSecs"),awakeSecs:pick("awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs"),sleepStart:pick("sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime"),sleepEnd:pick("sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime"),sleepEfficiency:pick("sleepEfficiency","SleepEfficiency")}});const byDate=new Map(base.map(x=>[x.f,x]));detailed.forEach(x=>{if(x.f)byDate.set(x.f,{...asObject(byDate.get(x.f)),...x})});return Array.from(byDate.values()).sort((a,b)=>String(a.f||"").localeCompare(String(b.f||"")))})();
-const A=asArray(D.act).filter(Array.isArray).map((r,i)=>({i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],v:r[12],dc:r[13],plan:r[14]||null}));
+const A=asArray(D.act).filter(Array.isArray).map((r,i)=>({
+ i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],
+ pm:r[6],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],
+ v:r[12],dc:r[13],plan:r[14]||null,
+ bloquesEj:r[18]
+}));
 const PLAN=asObject(D.planSemanal); if(!Array.isArray(PLAN.semanas))PLAN.semanas=[];
 const semanaPlan=f=>(PLAN.semanas||[]).find(w=>w.inicio===mon(f))||null;
 const planDia=f=>{const w=semanaPlan(f);return w&&w.dias?w.dias[f]||[]:[]};
@@ -1711,86 +1716,176 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
  
  // Tarjeta Bevel / Apple Fitness: intervalos realmente ejecutados
  const claveActividad=a.f+"|"+a.t+"|"+a.s;
- const bloquesRaw=
-   D.intervalos?.[claveActividad] ??
-   D.bloques?.[claveActividad] ??
-   S.intervalos ??
-   S.intervals ??
-   S.bloques ??
-   [];
 
- const bloques=asArray(bloquesRaw).map(b=>{
-   const duracion=Number(Array.isArray(b)?b[0]:b.duracion_seg??b.duracion??b.seg);
-   const zona=Number(Array.isArray(b)?b[1]:b.zona??b.zone);
-   return {duracion,zona};
- }).filter(b=>
-   Number.isFinite(b.duracion)&&b.duracion>0&&
-   Number.isInteger(b.zona)&&b.zona>=1&&b.zona<=5
- );
+ const tieneBloquesEj=Array.isArray(a.bloquesEj)&&a.bloquesEj.length>0;
+
+ // Prioridad: columna 18 de la actividad.
+ // Respaldo: vueltas de actividades antiguas.
+ const bloquesRaw=tieneBloquesEj
+  ?a.bloquesEj
+  :(D.vueltas?.[claveActividad]||[]).map(v=>{
+    const nombre=String(v?.[0]||"").toLowerCase();
+    const recuperacion=nombre.includes("recovery");
+    const trabajo=nombre.includes("work");
+
+    if(!recuperacion&&!trabajo)return null;
+
+    return {
+     duracion:Number(v?.[1]),
+     zona:null,
+     tipo:recuperacion?"recovery":"work"
+    };
+   }).filter(Boolean);
 
  const coloresIntervalos={
-   1:"#6b7280",
-   2:"#2563eb",
-   3:"#22c55e",
-   4:"#f59e0b",
-   5:"#a855f7"
+  1:"#6b7280",
+  2:"#2563eb",
+  3:"#22c55e",
+  4:"#f59e0b",
+  5:"#a855f7"
  };
 
  const alturasIntervalos={
-   1:28,2:46,3:64,4:82,5:100
+  1:28,
+  2:46,
+  3:64,
+  4:82,
+  5:100
  };
 
+ const bloques=asArray(bloquesRaw).map(b=>{
+  const duracion=Number(Array.isArray(b)?b[0]:b?.duracion);
+  const zonaRaw=Array.isArray(b)?b[1]:b?.zona;
+  const zona=zonaRaw==null?null:Number(zonaRaw);
+
+  const antiguo=!tieneBloquesEj;
+
+  return {
+   duracion,
+   zona,
+   color:antiguo
+    ?(b.tipo==="recovery"?"#6b7280":"#f59e0b")
+    :coloresIntervalos[zona],
+   altura:antiguo
+    ?(b.tipo==="recovery"?28:82)
+    :alturasIntervalos[zona],
+   etiqueta:antiguo
+    ?(b.tipo==="recovery"?"Recovery":"Work")
+    :"Z"+zona
+  };
+ }).filter(b=>
+  Number.isFinite(b.duracion)&&
+  b.duracion>0&&
+  b.color&&
+  b.altura>0
+ );
+
  const intervalosHtml=bloques.length?(()=>{
-   const barras=bloques.map(b=>
-     `<div title="${Math.round(b.duracion)} s · Z${b.zona}"
-       style="flex:${b.duracion} 1 0%;min-width:3px;
-       height:${alturasIntervalos[b.zona]}%;
-       background:${coloresIntervalos[b.zona]};
-       border-radius:4px 4px 2px 2px"></div>`
-   ).join("");
+  const barras=bloques.map(b=>
+   `<div
+     title="${Math.round(b.duracion)} s · ${b.etiqueta}"
+     aria-label="${b.etiqueta}, ${Math.round(b.duracion)} segundos"
+     style="
+      flex:${b.duracion} 1 0%;
+      min-width:2px;
+      height:${b.altura}%;
+      flex-shrink:1;
+      background:${b.color};
+      border-radius:4px 4px 2px 2px;
+     ">
+    </div>`
+  ).join("");
 
-   const ritmo=a.t==="C"&&a.v>0
-     ?fP(a.v)+"/km"
-     :a.pm!=null?a.pm+" W":"—";
+  const ritmo=a.t==="C"&&a.v>0
+   ?fP(a.v)+" /km"
+   :a.pm!=null?a.pm+" W":"—";
 
-   const nombre=(a.n||"").toLowerCase();
-   const tipo=/interval|series|repeticion|repetición|tempo/.test(nombre)
-     ?"Intervals"
-     :/fondo|long|larga/.test(nombre)
-       ?"Fondo":"Rodaje";
+  const nombre=(a.n||"").toLowerCase();
 
-   const metricas=[
-     ["Duración",fD(a.s)],
-     ["Distancia",a.km?n1(a.km,1)+" km":"—"],
-     [a.t==="C"?"Ritmo":"Potencia media",ritmo],
-     ["Carga",a.tl??"—"],
-     ["Tipo",tipo]
-   ];
+  const tipo=/interval|series|repeticion|repetición|tempo/.test(nombre)
+   ?"Intervals"
+   :/fondo|long|larga/.test(nombre)
+    ?"Fondo"
+    :"Rodaje";
 
-   return `<div style="background:#16181d;border-radius:16px;
-     padding:14px;margin:0 0 16px;color:#fff">
+  const metricas=[
+   ["Duración",fD(a.s)],
+   ["Distancia",a.km?n1(a.km,1)+" km":"—"],
+   [a.t==="C"?"Ritmo":"Potencia media",ritmo],
+   ["Carga",a.tl??"—"],
+   ["Tipo",tipo]
+  ];
 
-     <div style="display:flex;align-items:flex-end;gap:3px;height:110px">
-       ${barras}
-     </div>
+  return `
+   <div style="
+    width:100%;
+    box-sizing:border-box;
+    background:#16181d;
+    border-radius:18px;
+    padding:16px;
+    margin:0 0 16px;
+    color:#fff;
+    overflow:hidden;
+   ">
 
-     <div style="display:grid;
-       grid-template-columns:repeat(5,minmax(0,1fr));
-       gap:5px;margin-top:16px;padding-top:12px;
-       border-top:1px solid #ffffff15">
+    <!-- Barras de intervalos -->
+    <div style="
+     display:flex;
+     align-items:flex-end;
+     gap:3px;
+     height:110px;
+     min-height:110px;
+     width:100%;
+     box-sizing:border-box;
+     overflow:hidden;
+    ">
+     ${barras}
+    </div>
 
-       ${metricas.map(([label,value])=>
-         `<div style="min-width:0;overflow:hidden">
-           <div style="font-size:10px;color:#9298a5;
-             white-space:nowrap">${label}</div>
-           <div style="font-size:12px;font-weight:750;
-             margin-top:4px;overflow:hidden;
-             text-overflow:ellipsis;white-space:nowrap">${value}</div>
-         </div>`
-       ).join("")}
+    <!-- Cinco métricas inferiores -->
+    <div style="
+     display:grid;
+     grid-template-columns:repeat(5,1fr);
+     gap:4px;
+     width:100%;
+     box-sizing:border-box;
+     margin-top:16px;
+     padding-top:13px;
+     border-top:1px solid #ffffff18;
+     text-align:center;
+    ">
+     ${metricas.map(([label,value])=>`
+      <div style="
+       min-width:0;
+       overflow:hidden;
+       text-align:center;
+      ">
+       <div style="
+        font-size:10px;
+        line-height:1.3;
+        color:#9298a5;
+        white-space:normal;
+       ">
+        ${label}
+       </div>
 
-     </div>
-   </div>`;
+       <div style="
+        font-size:12px;
+        font-weight:750;
+        line-height:1.35;
+        margin-top:5px;
+        overflow:hidden;
+        text-overflow:ellipsis;
+        white-space:nowrap;
+       ">
+        ${value}
+       </div>
+      </div>
+     `).join("")}
+    </div>
+
+   </div>
+  `;
  })():"";
 
  const t4=o?[M("Duración",fD(a.s)),M("Peso máx",smax(o)," kg"),M("Carga",a.tl),M("Volumen",Math.round(gymVolumeFor(a)??vol(o))," kg")]:a.t=="G"?[M("Duración",fD(a.s)),M("FC media",a.hr," lpm"),M("Carga",a.tl),M("RPE",a.rpe??"–","/10")]:[M("Duración",fD(a.s)),M("Distancia",a.km?n1(a.km,1):"–"," km"),M("Carga",a.tl),a.d?M("Desnivel +",a.d," m"):M("FC media",a.hr," lpm")];
