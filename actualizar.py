@@ -877,23 +877,30 @@ def _recent_coach_context(activities, wellness_detail, today):
 
 
 
-def _gemini_urlopen(request, timeout=45, attempts=3):
-    """Reintenta errores HTTP temporales y fallos de conexión/timeout."""
-    attempts = min(max(1, attempts), 3)
 
+def _gemini_urlopen(request, timeout=45, attempts=3):
+    """Reintenta errores HTTP temporales, timeouts y respuestas JSON incompletas."""
+    attempts = min(max(1, attempts), 3)
     retryable_http = (429, 500, 502, 503, 504)
 
     for attempt in range(1, attempts + 1):
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.loads(response.read().decode("utf-8"))
+                raw_response = response.read().decode("utf-8")
+
+            return json.loads(raw_response)
 
         except urllib.error.HTTPError as exc:
             if exc.code not in retryable_http or attempt == attempts:
                 raise
             error = exc
 
-        except (TimeoutError, urllib.error.URLError) as exc:
+        except (
+            TimeoutError,
+            urllib.error.URLError,
+            json.JSONDecodeError,
+            UnicodeDecodeError
+        ) as exc:
             if attempt == attempts:
                 raise
             error = exc
@@ -907,6 +914,7 @@ def _gemini_urlopen(request, timeout=45, attempts=3):
         )
 
         time.sleep(wait)
+
 
 
 # ============================================================================
