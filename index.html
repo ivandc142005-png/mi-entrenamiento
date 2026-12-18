@@ -1775,7 +1775,7 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
   };
  }).filter(b=>
   Number.isFinite(b.duracion)&&
-  b.duracion>0&&
+  b.duracion>=15&&
   b.color&&
   b.altura>0
  );
@@ -1800,11 +1800,16 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
    ?fP(a.v)+" /km"
    :a.pm!=null?a.pm+" W":"—";
 
-  const nombre=(a.n||"").toLowerCase();
+  // Clasificación automática del entrenamiento.
+  const bloquesAlta=bloques.filter(b=>b.zona!=null&&b.zona>=4).length;
+  const tiempoTotalBloques=bloques.reduce((s,b)=>s+b.duracion,0);
+  const tiempoZ2=bloques
+   .filter(b=>b.zona===2)
+   .reduce((s,b)=>s+b.duracion,0);
 
-  const tipo=/interval|series|repeticion|repetición|tempo/.test(nombre)
-   ?"Intervals"
-   :/fondo|long|larga/.test(nombre)
+  const tipo=bloquesAlta>=3
+   ?"Series"
+   :a.s>=75*60&&tiempoTotalBloques>0&&tiempoZ2>=tiempoTotalBloques/2
     ?"Fondo"
     :"Rodaje";
 
@@ -1898,9 +1903,43 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
  const showPower=a.t!="G"&&(wattsOk||curveOk||powerSummary);
  const pw=showPower?box("Potencia y curva de potencia",(wattsOk&&S.w.length>1?activityChartMarkup("chart-pw-"+a.i):`<div class="k" style="margin:0">${powerSummary?`Potencia media ${a.pm??"–"} W · NP ${a.np??"–"} W.`:"Hay datos de potencia, pero no suficientes muestras para dibujar la gráfica de esta sesión."}</div>`)+`<h2 style="margin:18px 0 8px">Curva de potencia</h2>`+(curveOk?curvaSvg(S.c,D.curva42||{}):`<div class="k" style="margin:0">No hay muestras suficientes para calcular la curva de esta sesión.</div>`)) : "";
  const sp=(a.t=="B"||a.t=="C")?box(a.t=="B"?"Velocidad":"Ritmo",S&&S.v&&S.v.length>1?(a.t=="B"?activityChartMarkup("chart-sp-"+a.i)+`<div class="k">km/h · media ${n1(a.v*3.6,1)}</div>`:activityChartMarkup("chart-sp-"+a.i)+`<div class="k">min/km · media ${fP(a.v)} · más arriba = más rápido</div>`):`<div class="k" style="margin:0">Serie no disponible (actualizar_streams.ps1). Media: ${a.t=="B"?n1(a.v*3.6,1)+" km/h":fP(a.v)+" /km"}.</div>`):"";
- return`${intervalosHtml}<div class="row" style="align-items:center;gap:10px;margin-bottom:8px">${obtenerIconoDeporte(a.t,"lg")}
- ${coachHtml?coachHtml:(a.t=="G"?"":box("Resumen del entrenador",resumen(a)))}${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}${hr}
- ${o?box("Ejercicios, series × reps y pesos",tablaGym(o,prevGym(a))):a.t=="G"?box("Ejercicios y pesos",`<p class="k" style="margin:0">Esta sesión no trae ejercicios en intervals.icu (sin descripción ni mensajes): solo tiempo y pulso del reloj.</p>`):""}${pw}${sp}${lapsBox(a,S)}${comparar(a)}${box("Notas originales de intervals.icu",notaLimpia?`<p style="margin:0">${esc(notaLimpia)}</p>`:'<span class="k">Sin notas en esta actividad.</span>')}`}
+  return`
+  <div style="
+   display:flex;
+   align-items:center;
+   gap:10px;
+   min-width:0;
+   margin:0 48px 14px 0;
+  ">
+   ${obtenerIconoDeporte(a.t,"lg")}
+   <div style="min-width:0;flex:1">
+    <div style="
+     font-size:21px;
+     font-weight:800;
+     line-height:1.2;
+     overflow-wrap:anywhere;
+    ">
+     ${esc(a.n)}
+    </div>
+    <div style="
+     color:var(--s);
+     font-size:13px;
+     margin-top:4px;
+     text-transform:capitalize;
+    ">
+     ${fL(a.f)}
+    </div>
+   </div>
+  </div>
+ 
+  ${intervalosHtml}
+  ${coachHtml?coachHtml:(a.t=="G"?"":box("Resumen del entrenador",resumen(a)))}
+  ${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}
+  ${hr}
+  ${o?box("Ejercicios, series × reps y pesos",tablaGym(o,prevGym(a))):a.t=="G"?box("Ejercicios y pesos",`<p class="k" style="margin:0">Esta sesión no trae ejercicios en intervals.icu (sin descripción ni mensajes): solo tiempo y pulso del reloj.</p>`):""}
+  ${pw}${sp}${lapsBox(a,S)}${comparar(a)}
+  ${box("Notas originales de intervals.icu",notaLimpia?`<p style="margin:0">${esc(notaLimpia)}</p>`:'<span class="k">Sin notas en esta actividad.</span>')}
+  `;
 const abrir=i=>{Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});Object.keys(activityCharts||{}).forEach(k=>delete activityCharts[k]);const content=document.getElementById("dc"),drawer=document.getElementById("dr");if(!content||!drawer||!A[i])return;content.innerHTML=detalle2(A[i]);drawer.scrollTop=0;if(document.body)document.body.classList.add("open");if(typeof requestAnimationFrame==="function")requestAnimationFrame(()=>renderActivityCharts(A[i]))},cerrar=()=>{if(document.body)document.body.classList.remove("open")};
 document.addEventListener("click",e=>{const target=e.target;if(!target||!target.closest)return;const planEl=target.closest("[data-plan]");if(planEl){openPlanFromButton(planEl);return}const el=target.closest("[data-a]");if(el)abrir(+el.dataset.a)});
 const overlayElement=document.getElementById("ov"),closeButton=document.getElementById("x");if(overlayElement)overlayElement.onclick=cerrar;if(closeButton)closeButton.onclick=cerrar;document.addEventListener("keydown",e=>{if(e.key==="Escape")cerrar()});
