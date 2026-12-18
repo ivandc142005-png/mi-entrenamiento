@@ -3046,41 +3046,140 @@ def generate_post_workout_comments(
         for row in wellness_detail if row.get("date")
     }
 
-    cutoff = (today - datetime.timedelta(days=2)).isoformat()
+
+    # Últimos 3 días naturales según Europe/Madrid, incluido hoy.
+    cutoff = today - datetime.timedelta(days=2)
     analysed = skipped = 0
 
+    sport_aliases = {
+        "ride": "Ride",
+        "virtualride": "Ride",
+        "gravelride": "Ride",
+        "mountainbikeride": "Ride",
+        "indoorride": "Ride",
+        "ebikeride": "Ride",
+        "cycling": "Ride",
+        "run": "Run",
+        "trailrun": "Run",
+        "virtualrun": "Run",
+    }
+
+    gym_types = {
+        "weighttraining",
+        "strength",
+        "workout",
+        "other",
+    }
+
+    madrid_tz = ZoneInfo("Europe/Madrid")
+
+    def coach_local_day(activity):
+        # Prioridad absoluta a la fecha local de intervals.icu.
+        local_value = safe_text(activity.get("start_date_local"))
+        if local_value:
+            try:
+                return datetime.date.fromisoformat(local_value[:10])
+            except ValueError:
+                pass
+
+        # Si falta start_date_local, convertir la fecha UTC a Madrid.
+        utc_value = safe_text(activity.get("start_date"))
+        if utc_value:
+            try:
+                timestamp = datetime.datetime.fromisoformat(
+                    utc_value.replace("Z", "+00:00")
+                )
+                if timestamp.tzinfo is None:
+                    timestamp = timestamp.replace(
+                        tzinfo=datetime.timezone.utc
+                    )
+                return timestamp.astimezone(madrid_tz).date()
+            except (ValueError, TypeError):
+                pass
+
+        return None
+
     for activity in activities:
-        day = date_of(activity)
-
-        if not day or day < cutoff or day > today.isoformat():
-            continue
-
-        kind = safe_text(activity.get("type"))
-
-        if kind not in (
-            "Ride", "VirtualRide", "GravelRide", "MountainBikeRide",
-            "EBikeRide", "IndoorRide", "Run", "TrailRun", "VirtualRun"
-        ):
-            continue
-
         activity_id = activity.get("id")
-        if activity_id is None:
+        activity_id = str(activity_id) if activity_id is not None else "sin-id"
+
+        # Fecha local: evita excluir actividades por el cambio UTC/Madrid.
+        activity_day = coach_local_day(activity)
+
+        if activity_day is None:
+            print(
+                f"Coach IA: ignorada {activity_id} "
+                "por fecha ausente o no válida.",
+                file=sys.stderr
+            )
             continue
 
-        activity_id = str(activity_id)
+        if activity_day < cutoff or activity_day > today:
+            print(
+                f"Coach IA: ignorada {activity_id} "
+                f"por fecha={activity_day.isoformat()} "
+                f"(ventana {cutoff.isoformat()}–{today.isoformat()}).",
+                file=sys.stderr
+            )
+            continue
+
+        day = activity_day.isoformat()
+
+        kind_raw = safe_text(activity.get("type"))
+        kind_normalized = re.sub(
+            r"[\s_-]+", "", kind_raw.lower()
+        )
+
+        # Ignorar exclusivamente los tipos de gimnasio indicados.
+        if kind_normalized in gym_types:
+            skipped += 1
+            print(
+                f"Coach IA: ignorada {activity_id} "
+                f"por tipo={kind_raw} (gimnasio).",
+                file=sys.stderr
+            )
+            continue
+
+        # Normalizar las variantes para que el resto del análisis
+        # las identifique correctamente como Run o Ride.
+        sport = sport_aliases.get(kind_normalized)
+
+        if sport is None:
+            skipped += 1
+            print(
+                f"Coach IA: ignorada {activity_id} "
+                f"por tipo={kind_raw} (tipo no reconocido).",
+                file=sys.stderr
+            )
+            continue
+
+        if activity_id == "sin-id":
+            skipped += 1
+            print(
+                f"Coach IA: ignorada por tipo={kind_raw}: "
+                "la actividad no tiene id.",
+                file=sys.stderr
+            )
+            continue
 
         try:
-            detail = api(f"/activity/{urllib.parse.quote(activity_id)}")
+            detail = api(
+                f"/activity/{urllib.parse.quote(activity_id)}"
+            )
             merged = (
                 {**activity, **detail}
-                if isinstance(detail, dict) else activity
+                if isinstance(detail, dict) else dict(activity)
             )
         except Exception as exc:
             print(
-                f"Aviso: no se pudo leer actividad {activity_id}: {exc}",
+                f"Aviso: no se pudo leer actividad "
+                f"{activity_id}: {exc}",
                 file=sys.stderr
             )
-            merged = activity
+            merged = dict(activity)
+
+        # Canonizar el deporte también en los datos enviados al Coach.
+        merged["type"] = sport
 
         description = safe_text(
             merged.get("description")
@@ -3091,15 +3190,25 @@ def generate_post_workout_comments(
 
         if re.search(r"\[Coach IA\]", description, re.I):
             skipped += 1
+            print(
+                f"Coach IA: ignorada {activity_id} "
+                "porque ya tiene comentario [Coach IA].",
+                file=sys.stderr
+            )
             continue
 
         try:
-            planned = _planned_session_for_day(saved_plan, day, kind)
+            planned = _planned_session_for_day(
+                saved_plan, day, sport
+            )
             raw_streams = coach_streams.get(activity_id, {})
 
             session_data = _coach_activity_payload(
-            merged, raw_streams, wellness_by_date.get(day),
-            description, zonas_atleta
+                merged,
+                raw_streams,
+                wellness_by_date.get(day),
+                description,
+                zonas_atleta
             )
 
             session_data["streams_brutos_muestreados_15s"] = {
@@ -3118,7 +3227,7 @@ def generate_post_workout_comments(
                 "objetivo_planificado": planned,
                 "wellness_media_ultimos_7_dias": _wellness_7d_summary(
                     wellness_detail,
-                    datetime.date.fromisoformat(day)
+                    activity_day
                 ),
                 "contexto": {
                     "atleta": "Iván",
@@ -3163,6 +3272,11 @@ def generate_post_workout_comments(
 
             analysed += 1
 
+            print(
+                f"Coach IA: comentario generado y guardado "
+                f"para {activity_id} ({sport}, {day})."
+            )
+
         except Exception as exc:
             print(
                 f"Aviso: no se pudo guardar Coach IA para "
@@ -3172,8 +3286,9 @@ def generate_post_workout_comments(
 
     print(
         f"Coach IA: {analysed} sesiones analizadas; "
-        f"{skipped} ya tenían [Coach IA]."
+        f"{skipped} actividades ignoradas."
     )
+
 
 
 def _weekly_plan_context_from_saved_data(activities, act_rows, today):
