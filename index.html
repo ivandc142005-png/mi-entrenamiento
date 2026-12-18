@@ -1708,6 +1708,91 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
  const nota=D.notas&&D.notas[a.f+"|"+a.n]||(o?"Registrado con Bevel":""),ok=S&&S.hr&&S.hr.length>1;
  let coachIA=null;try{coachIA=obtenerCoachIA(a,nota)}catch(errCoach){console.error(errCoach)}
  const notaLimpia=limpiarNotaCoach(nota),coachHtml=coachIA?coachCardHtml(coachIA):"";
+ 
+ // Tarjeta Bevel / Apple Fitness: intervalos realmente ejecutados
+ const claveActividad=a.f+"|"+a.t+"|"+a.s;
+ const bloquesRaw=
+   D.intervalos?.[claveActividad] ??
+   D.bloques?.[claveActividad] ??
+   S.intervalos ??
+   S.intervals ??
+   S.bloques ??
+   [];
+
+ const bloques=asArray(bloquesRaw).map(b=>{
+   const duracion=Number(Array.isArray(b)?b[0]:b.duracion_seg??b.duracion??b.seg);
+   const zona=Number(Array.isArray(b)?b[1]:b.zona??b.zone);
+   return {duracion,zona};
+ }).filter(b=>
+   Number.isFinite(b.duracion)&&b.duracion>0&&
+   Number.isInteger(b.zona)&&b.zona>=1&&b.zona<=5
+ );
+
+ const coloresIntervalos={
+   1:"#6b7280",
+   2:"#2563eb",
+   3:"#22c55e",
+   4:"#f59e0b",
+   5:"#a855f7"
+ };
+
+ const alturasIntervalos={
+   1:28,2:46,3:64,4:82,5:100
+ };
+
+ const intervalosHtml=bloques.length?(()=>{
+   const barras=bloques.map(b=>
+     `<div title="${Math.round(b.duracion)} s · Z${b.zona}"
+       style="flex:${b.duracion} 1 0%;min-width:3px;
+       height:${alturasIntervalos[b.zona]}%;
+       background:${coloresIntervalos[b.zona]};
+       border-radius:4px 4px 2px 2px"></div>`
+   ).join("");
+
+   const ritmo=a.t==="C"&&a.v>0
+     ?fP(a.v)+"/km"
+     :a.pm!=null?a.pm+" W":"—";
+
+   const nombre=(a.n||"").toLowerCase();
+   const tipo=/interval|series|repeticion|repetición|tempo/.test(nombre)
+     ?"Intervals"
+     :/fondo|long|larga/.test(nombre)
+       ?"Fondo":"Rodaje";
+
+   const metricas=[
+     ["Duración",fD(a.s)],
+     ["Distancia",a.km?n1(a.km,1)+" km":"—"],
+     [a.t==="C"?"Ritmo":"Potencia media",ritmo],
+     ["Carga",a.tl??"—"],
+     ["Tipo",tipo]
+   ];
+
+   return `<div style="background:#16181d;border-radius:16px;
+     padding:14px;margin:0 0 16px;color:#fff">
+
+     <div style="display:flex;align-items:flex-end;gap:3px;height:110px">
+       ${barras}
+     </div>
+
+     <div style="display:grid;
+       grid-template-columns:repeat(5,minmax(0,1fr));
+       gap:5px;margin-top:16px;padding-top:12px;
+       border-top:1px solid #ffffff15">
+
+       ${metricas.map(([label,value])=>
+         `<div style="min-width:0;overflow:hidden">
+           <div style="font-size:10px;color:#9298a5;
+             white-space:nowrap">${label}</div>
+           <div style="font-size:12px;font-weight:750;
+             margin-top:4px;overflow:hidden;
+             text-overflow:ellipsis;white-space:nowrap">${value}</div>
+         </div>`
+       ).join("")}
+
+     </div>
+   </div>`;
+ })():"";
+
  const t4=o?[M("Duración",fD(a.s)),M("Peso máx",smax(o)," kg"),M("Carga",a.tl),M("Volumen",Math.round(gymVolumeFor(a)??vol(o))," kg")]:a.t=="G"?[M("Duración",fD(a.s)),M("FC media",a.hr," lpm"),M("Carga",a.tl),M("RPE",a.rpe??"–","/10")]:[M("Duración",fD(a.s)),M("Distancia",a.km?n1(a.km,1):"–"," km"),M("Carga",a.tl),a.d?M("Desnivel +",a.d," m"):M("FC media",a.hr," lpm")];
  const mas=[M("FC media",a.hr," lpm"),M("FC máx",a.hx," lpm"),M("Potencia media",a.pm," W"),M("NP",a.np," W"),a.np?M("IF",n1(a.np/C.ftp,2))+M("VI",n1(a.np/a.pm,2)):"",a.t=="B"?M("Velocidad",n1(a.v*3.6,1)," km/h"):"",a.t=="C"?M("Ritmo",fP(a.v)," /km")+M("Eficiencia",n1(a.v*60/a.hr,2)):"",a.t!="G"?M("RPE",a.rpe," /10"):"",a.dc!=null&&a.s>=3600?M("Desacople",n1(a.dc,1)," %"):""].join("");
  const nd=`<div class="k" style="margin:0">Gráfica no disponible: ejecuta actualizar_streams.ps1 para descargar la serie de esta sesión.</div>`;
@@ -1718,7 +1803,7 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
  const showPower=a.t!="G"&&(wattsOk||curveOk||powerSummary);
  const pw=showPower?box("Potencia y curva de potencia",(wattsOk&&S.w.length>1?activityChartMarkup("chart-pw-"+a.i):`<div class="k" style="margin:0">${powerSummary?`Potencia media ${a.pm??"–"} W · NP ${a.np??"–"} W.`:"Hay datos de potencia, pero no suficientes muestras para dibujar la gráfica de esta sesión."}</div>`)+`<h2 style="margin:18px 0 8px">Curva de potencia</h2>`+(curveOk?curvaSvg(S.c,D.curva42||{}):`<div class="k" style="margin:0">No hay muestras suficientes para calcular la curva de esta sesión.</div>`)) : "";
  const sp=(a.t=="B"||a.t=="C")?box(a.t=="B"?"Velocidad":"Ritmo",S&&S.v&&S.v.length>1?(a.t=="B"?activityChartMarkup("chart-sp-"+a.i)+`<div class="k">km/h · media ${n1(a.v*3.6,1)}</div>`:activityChartMarkup("chart-sp-"+a.i)+`<div class="k">min/km · media ${fP(a.v)} · más arriba = más rápido</div>`):`<div class="k" style="margin:0">Serie no disponible (actualizar_streams.ps1). Media: ${a.t=="B"?n1(a.v*3.6,1)+" km/h":fP(a.v)+" /km"}.</div>`):"";
- return`<div class="row" style="align-items:center;gap:10px;margin-bottom:8px">${obtenerIconoDeporte(a.t,"lg")}<span class="bd" style="color:${TC[a.t]}">${TN[a.t]}</span> ${ins(a)}</div><h1>${esc(a.n)}</h1><div class="k" style="margin:0 0 14px;text-transform:capitalize">${fL(a.f)}</div>${a.plan?`${planBar(a.plan,true)}<div class="activity-quick"><div><span>Duración</span><b>${fD(a.s)}</b></div><div><span>Distancia</span><b>${n1(a.km,1)} km</b></div><div><span>Carga</span><b>${a.tl}</b></div><div><span>Tipo</span><b>${a.t==="B"?(a.n.toLowerCase().includes("endurance")?"Endurance":"Ciclismo"):"Carrera"}</b></div></div><div class="activity-plan-head">${a.hr?`${Math.round(a.s/60)}min @ ${a.hr}bpm`:`${Math.round(a.s/60)}min`}</div>${completedPlanHtml(a)}`:""}
+ return`${intervalosHtml}<div class="row" style="align-items:center;gap:10px;margin-bottom:8px">${obtenerIconoDeporte(a.t,"lg")}
  ${coachHtml?coachHtml:(a.t=="G"?"":box("Resumen del entrenador",resumen(a)))}${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}${hr}
  ${o?box("Ejercicios, series × reps y pesos",tablaGym(o,prevGym(a))):a.t=="G"?box("Ejercicios y pesos",`<p class="k" style="margin:0">Esta sesión no trae ejercicios en intervals.icu (sin descripción ni mensajes): solo tiempo y pulso del reloj.</p>`):""}${pw}${sp}${lapsBox(a,S)}${comparar(a)}${box("Notas originales de intervals.icu",notaLimpia?`<p style="margin:0">${esc(notaLimpia)}</p>`:'<span class="k">Sin notas en esta actividad.</span>')}`}
 const abrir=i=>{Object.values(activityCharts||{}).forEach(ch=>{if(ch&&typeof ch.destroy==="function")ch.destroy()});Object.keys(activityCharts||{}).forEach(k=>delete activityCharts[k]);const content=document.getElementById("dc"),drawer=document.getElementById("dr");if(!content||!drawer||!A[i])return;content.innerHTML=detalle2(A[i]);drawer.scrollTop=0;if(document.body)document.body.classList.add("open");if(typeof requestAnimationFrame==="function")requestAnimationFrame(()=>renderActivityCharts(A[i]))},cerrar=()=>{if(document.body)document.body.classList.remove("open")};
