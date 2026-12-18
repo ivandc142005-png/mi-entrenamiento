@@ -2480,6 +2480,9 @@ except Exception:
 now = _local_now.date()
 oldest=now-datetime.timedelta(days=56)
 oldest60=now-datetime.timedelta(days=60)
+# Umbrales reales del atleta.
+zonas_atleta = fetch_athlete_zones(ATHLETE, AUTH)
+
 activities=api(f"/athlete/{ATHLETE}/activities?oldest={oldest.isoformat()}&newest={now.isoformat()}")
 if not isinstance(activities,list): raise RuntimeError("La API no devolvió una lista de actividades; datos.js no se modificará.")
 activities=sorted(activities,key=lambda a: safe_text(a.get("start_date_local")),reverse=True)
@@ -3210,8 +3213,6 @@ PLAN_MODE = _FORCE_PLAN or (
     and (_local_now.hour, _local_now.minute) >= (20, 0)
 )
 
-# Umbrales reales del atleta.
-zonas_atleta = fetch_athlete_zones(ATHLETE, AUTH)
 
 _existing_source = (
     DATA_FILE.read_text(encoding="utf-8")
