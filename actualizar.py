@@ -3015,45 +3015,65 @@ def _generate_post_workout_comment(context, zonas_atleta=None):
         method="POST"
     )
 
-    result = _gemini_urlopen(request)
-    candidates = result.get("candidates") or []
-    parts = (
-        (candidates[0].get("content") or {}).get("parts") or []
-        if candidates else []
-    )
+    
+    # Hasta 2 generaciones completas si Gemini devuelve JSON mal formado.
+    for generation_attempt in range(1, 3):
+        result = _gemini_urlopen(request)
+        candidates = result.get("candidates") or []
 
-    raw = "".join(
-        safe_text(part.get("text"))
-        for part in parts if isinstance(part, dict)
-    ).strip()
+        parts = (
+            (candidates[0].get("content") or {}).get("parts") or []
+            if candidates else []
+        )
 
-    if not raw:
-        raise ValueError("Gemini devolvió una respuesta vacía.")
+        raw = "".join(
+            safe_text(part.get("text"))
+            for part in parts if isinstance(part, dict)
+        ).strip()
 
-    coach = json.loads(raw)
+        if not raw:
+            raise ValueError("Gemini devolvió una respuesta vacía.")
 
-    if not isinstance(coach, dict) or set(coach) != {
-        "resumen", "fatiga", "cumplimiento"
-    }:
-        raise ValueError("JSON Coach IA: claves no válidas.")
+        try:
+            coach = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            if generation_attempt == 2:
+                raise
 
-    if not isinstance(coach["resumen"], str) or not coach["resumen"].strip():
-        raise ValueError("JSON Coach IA: resumen vacío.")
+            print(
+                f"Aviso: Gemini devolvió JSON incompleto "
+                f"({exc}); nueva generación 2/2 en 5 s.",
+                file=sys.stderr
+            )
+            time.sleep(5)
+            continue
 
-    if coach["fatiga"] not in ("baja", "media", "alta"):
-        raise ValueError("JSON Coach IA: fatiga no válida.")
+        if not isinstance(coach, dict) or set(coach) != {
+            "resumen", "fatiga", "cumplimiento"
+        }:
+            raise ValueError("JSON Coach IA: claves no válidas.")
 
-    if (
-        isinstance(coach["cumplimiento"], bool)
-        or not isinstance(coach["cumplimiento"], (int, float))
-        or not 0 <= coach["cumplimiento"] <= 100
-    ):
-        raise ValueError("JSON Coach IA: cumplimiento no válido.")
+        if (
+            not isinstance(coach["resumen"], str)
+            or not coach["resumen"].strip()
+        ):
+            raise ValueError("JSON Coach IA: resumen vacío.")
 
-    coach["cumplimiento"] = int(round(coach["cumplimiento"]))
-    coach["resumen"] = coach["resumen"].strip()
+        if coach["fatiga"] not in ("baja", "media", "alta"):
+            raise ValueError("JSON Coach IA: fatiga no válida.")
 
-    return coach
+        if (
+            isinstance(coach["cumplimiento"], bool)
+            or not isinstance(coach["cumplimiento"], (int, float))
+            or not 0 <= coach["cumplimiento"] <= 100
+        ):
+            raise ValueError("JSON Coach IA: cumplimiento no válido.")
+
+        coach["cumplimiento"] = int(round(coach["cumplimiento"]))
+        coach["resumen"] = coach["resumen"].strip()
+
+        return coach
+
 
 
 def generate_post_workout_comments(
