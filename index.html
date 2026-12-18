@@ -624,6 +624,7 @@ function coach(f,r){
  return `<div class="coach"><p>${mensaje}</p></div>`;
 }
 
+
 function hero(){
  const s0=sesion(HOY);
  const h=A.filter(a=>a.f===HOY);
@@ -632,6 +633,26 @@ function hero(){
  const f=ok?addD(HOY,1):HOY;
 
  const r=decide(f);
+ let basadoHoy=false;
+
+ // Si mañana no tiene recuperación, reutilizar el último registro real
+ // disponible hasta hoy. La sesión evaluada sigue siendo la de mañana.
+ if(f>HOY&&r.score==null){
+  const ultimo=whoopRows()
+   .filter(x=>x&&x.date&&x.date<=HOY&&
+    x.recovery!=null&&x.recovery!==""&&
+    Number.isFinite(Number(x.recovery)))
+   .sort((a,b)=>a.date.localeCompare(b.date))
+   .pop();
+
+  if(ultimo){
+   r.e=ultimo;
+   r.score=Number(ultimo.recovery);
+   r.n=r.score>=50?1:r.score>=34?2:3;
+   basadoHoy=true;
+  }
+ }
+
  const {e,s,n,score}=r;
  const col=COL[n-1]||"#8e96a8";
  const scoreText=score==null?"—":`${Math.round(score)}%`;
@@ -646,6 +667,14 @@ function hero(){
     <span>${ins(a)} carga ${a.tl}</span></button>`).join("")}
    </div>`
   :"";
+
+ const titulo=basadoHoy
+  ?n===1
+   ?`Listo para ${s.k.map(k=>nom(s,k)).join(" + ")}`
+   :n===2
+    ?"Adaptar carga según sensaciones al despertar"
+    :"Priorizar descanso y valorar sensaciones al despertar"
+  :n?VT[n-1]:"Sin recomendación disponible";
 
  return `<div class="card hero" style="--vc:${col};
  background:linear-gradient(135deg,color-mix(in srgb,${col} 20%,var(--c)),var(--c) 62%);
@@ -663,7 +692,7 @@ function hero(){
   </svg>
   <div style="flex:1;min-width:250px">
    <span class="pill" style="background:${col}">${n?ETQ[n-1]:"Sin datos"}</span>
-   <h3>${ok?"Mañana":"Hoy"}: ${n?VT[n-1]:"Sin recomendación disponible"}</h3>
+   <h3>${ok?"Mañana":"Hoy"}: ${titulo}</h3>
    <div class="plan">${fL(f)} · plan: ${s.k.map(k=>nom(s,k)).join(" + ")}</div>
    <div class="chips">
     <span class="chip">Sueño <b>${e&&e.sleep!=null?Math.round(e.sleep)+"%":"—"}</b></span>
@@ -672,11 +701,14 @@ function hero(){
   </div>
  </div>
  ${coach(f,r)}
- ${ok?`<p class="k" style="margin:12px 0 0">
- Previsión provisional: se actualizará cuando haya nuevos datos en WhoopSim.
- </p>`:""}
+ ${basadoHoy
+  ?`<p class="k" style="margin:12px 0 0">Basado en tu recuperación actual de hoy.</p>`
+  :ok
+   ?`<p class="k" style="margin:12px 0 0">Previsión provisional: se actualizará cuando haya nuevos datos en WhoopSim.</p>`
+   :""}
  </div>`;
 }
+
 
 let SO=0,DS=HOY;
 const MINF=(W[0]&&W[0].f)||HOY,
