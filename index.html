@@ -1990,23 +1990,20 @@ function openPlanFromButton(el){
        margin:0;
       ">Plan</span>
 
-      ${planBar((()=>{
-       const bloques=asArray(p.bloques);
-       const tieneZonas=bloques.some(b=>
-        Number(Array.isArray(b)?b[1]:b?.zona??b?.zone)>0
-       );
+       ${planBar((()=>{
+       const planAdaptado={
+        deporte:a.t,
+        fecha:a.f,
+        titulo:p.titulo,
+        description:p.notas||p.description||"",
+        descripcion:p.notas||"",
+        bloques:Array.isArray(p.bloques)&&
+         p.bloques.some(b=>b&&b.zona!=null)
+          ?p.bloques
+          :null
+       };
 
-       return tieneZonas
-        ?p
-        :{
-         ...p,
-         bloques:[],
-         description:p.description||
-          p.descripcion||
-          p.descripcion_editor||
-          p.notas||
-          ""
-        };
+       return planAdaptado;
       })(),false).replace(
        'class="plan-visual small"',
        'class="plan-visual small" style="height:34px;width:110px;max-width:100%;margin:0;flex:none"'
