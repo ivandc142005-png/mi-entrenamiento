@@ -16,6 +16,17 @@ on:
         default: ''
         type: string
 
+      sync_act_id:
+          description: "ID actividad intervals"
+          required: false
+          default: ""
+          type: string
+      sync_act_texto:
+          description: "Nota y análisis entrenador"
+          required: false
+          default: ""
+          type: string
+
 
 permissions:
   contents: write
@@ -43,6 +54,8 @@ jobs:
           INTERVALS_API_KEY: ${{ secrets.INTERVALS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GENERAR_PLAN: ${{ inputs.generar_plan }}
+          SYNC_ACT_ID: ${{ inputs.sync_act_id }}
+          SYNC_ACT_TEXTO: ${{ inputs.sync_act_texto }}
         run: python actualizar.py
 
       - name: Guardar cambios
