@@ -1,5 +1,9 @@
 name: Actualizar dashboard de entrenamiento
 
+concurrency:
+  group: actualizar-datos-main
+  cancel-in-progress: false
+
 on:
   schedule:
     - cron: '0 8 * * *'
