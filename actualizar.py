@@ -1664,6 +1664,71 @@ oldest60=now-datetime.timedelta(days=60)
 # Umbrales reales del atleta.
 zonas_atleta = fetch_athlete_zones(ATHLETE, AUTH)
 
+# Sincronizar nota y análisis de una actividad antes de descargar el histórico.
+SYNC_ACT_ID = os.environ.get("SYNC_ACT_ID", "").strip()
+SYNC_ACT_TEXTO = os.environ.get("SYNC_ACT_TEXTO", "").strip()
+sync_description_by_id = {}
+
+if SYNC_ACT_ID and SYNC_ACT_TEXTO:
+    activity_path = (
+        f"/activity/{urllib.parse.quote(SYNC_ACT_ID, safe='')}"
+    )
+
+    activity_detail = api(activity_path)
+
+    if not isinstance(activity_detail, dict):
+        raise RuntimeError(
+            f"No se pudo recuperar la actividad {SYNC_ACT_ID}."
+        )
+
+    previous_description = safe_text(
+        activity_detail.get("description")
+    )
+
+    # Eliminar los bloques anteriores de nota/coach para evitar duplicados.
+    markers = (
+        "📝 [Nota Atleta]",
+        "🤖 [Coach IA]",
+    )
+
+    cut_positions = [
+        previous_description.find(marker)
+        for marker in markers
+        if previous_description.find(marker) >= 0
+    ]
+
+    if cut_positions:
+        previous_description = previous_description[
+            :min(cut_positions)
+        ].rstrip()
+
+    new_text = SYNC_ACT_TEXTO.strip()
+
+    updated_description = "\n\n".join(
+        part for part in (
+            previous_description,
+            new_text
+        ) if part
+    )
+
+    api_request(
+        activity_path,
+        "PUT",
+        {"description": updated_description}
+    )
+
+    sync_description_by_id[SYNC_ACT_ID] = updated_description
+
+    print(
+        f"Nota/análisis sincronizado con intervals.icu "
+        f"para la actividad {SYNC_ACT_ID}."
+    )
+elif SYNC_ACT_ID or SYNC_ACT_TEXTO:
+    print(
+        "Aviso: sincronización omitida; "
+        "deben llegar rellenos SYNC_ACT_ID y SYNC_ACT_TEXTO."
+    )
+
 activities=api(f"/athlete/{ATHLETE}/activities?oldest={oldest.isoformat()}&newest={now.isoformat()}")
 if not isinstance(activities,list): raise RuntimeError("La API no devolvió una lista de actividades; datos.js no se modificará.")
 activities=sorted(activities,key=lambda a: safe_text(a.get("start_date_local")),reverse=True)
@@ -1688,11 +1753,32 @@ for a in activities:
     rpe=number(a,"perceived_exertion")
     speed=number(a,"average_speed",default=0) or 0
     dec=number(a,"decoupling")
-    row=[f,typ,name,km,seconds,elev,rounded(avg_w),rounded(np),rounded(load),rounded(hr,0),rounded(hmax,0),rounded(rpe),rounded(speed,3),rounded(dec)]
+    row=[
+        f,typ,name,km,seconds,elev,
+        rounded(avg_w),rounded(np),rounded(load),
+        rounded(hr,0),rounded(hmax,0),rounded(rpe),
+        rounded(speed,3),rounded(dec)
+    ]
+    
+    # Columnas persistentes de la actividad:
+    # 16 = ID intervals.icu
+    # 17 = resumen del entrenador
+    # 18 = bloques ejecutados
+    # 19 = descripción de intervals.icu
+    if a.get("id") is not None:
+        while len(row) <= 19:
+            row.append(None)
+        row[16] = str(a["id"])
     act_rows.append(row)
     if a.get("id") is not None:
         activity_rows_by_id[str(a["id"])]=row
-    description=safe_text(a.get("description") or a.get("icu_athlete_notes") or a.get("athlete_notes") or a.get("notes"))
+    description = safe_text(
+        sync_description_by_id.get(str(a.get("id")))
+        or a.get("description")
+        or a.get("icu_athlete_notes")
+        or a.get("athlete_notes")
+        or a.get("notes")
+    )
     # La lista de actividades no siempre incluye description; en gimnasio
     # consultamos el detalle de actividad como respaldo.
     if typ == "G" and not description and a.get("id") is not None:
@@ -1711,6 +1797,13 @@ for a in activities:
             gym_meta[session_key]=gym_summary(parsed)
             # Compatibilidad con el dashboard anterior, que indexaba por fecha.
             gym.setdefault(f, parsed)
+
+    # Conservar la descripción en la propia fila exportada.
+    if a.get("id") is not None:
+        while len(row) <= 19:
+            row.append(None)
+        if description:
+            row[19] = description
 
 # Streams e intervalos: descargamos las actividades del periodo consultado.
 # Guardamos potencia y curva individual para todas las salidas de ciclismo de
@@ -2177,17 +2270,44 @@ _FORCE_FALLBACK = (
 _existing_source = DATA_FILE.read_text(encoding="utf-8") if DATA_FILE.exists() else ""
 _old_act_rows = _read_js_array_property(_existing_source, "act")
 
-# Se conservan los comentarios de coach ya guardados (columna 17).
+# Recuperar los datos persistentes de la exportación anterior.
 _old_coach_by_id = {
     str(r[16]): r[17]
     for r in _old_act_rows
-    if isinstance(r, list) and len(r) > 17 and r[16] is not None and isinstance(r[17], dict)
+    if (
+        isinstance(r, list)
+        and len(r) > 17
+        and r[16] is not None
+        and isinstance(r[17], dict)
+    )
 }
+
+_old_description_by_id = {
+    str(r[16]): safe_text(r[19])
+    for r in _old_act_rows
+    if (
+        isinstance(r, list)
+        and len(r) > 19
+        and r[16] is not None
+        and r[19]
+    )
+}
+
 for _activity_id, _row in activity_rows_by_id.items():
+    while len(_row) <= 19:
+        _row.append(None)
+
+    # Mantener el ID aunque la actividad ya existiera en datos.js.
+    _row[16] = str(_activity_id)
+
+    # Conservar el resumen del entrenador anterior.
     if _activity_id in _old_coach_by_id:
-        while len(_row) <= 17:
-            _row.append(None)
         _row[17] = _old_coach_by_id[_activity_id]
+
+    # Si intervals.icu no devolvió description en el listado,
+    # conservar la última descripción guardada.
+    if not _row[19] and _activity_id in _old_description_by_id:
+        _row[19] = _old_description_by_id[_activity_id]
 
 # Estructura base de las dos semanas (plan matemático de respaldo).
 plan_semanal = build_weekly_plan(wellness_rows, now)
