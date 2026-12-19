@@ -1957,36 +1957,81 @@ function openPlanFromButton(el){
    <div class="completed-plan">
  
     <h2>Entrenamiento realizado</h2>
- 
-    <div class="completed-mini">
- 
-     <span class="plan-badge">Plan</span>
- 
+
+       <div class="completed-mini">
+
      <div>
       <div class="completed-title">
        ${obtenerIconoDeporte(a.t,"sm")}
        <span>${esc(p.titulo||"Entrenamiento")}</span>
       </div>
- 
-      <div class="completed-meta">
+
+      <div class="completed-meta" style="
+       font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
+       letter-spacing:normal;
+       color:#a1a1aa;
+       font-size:13px;
+       line-height:1.35;
+      ">
        ${esc(p.duracion||"—")} · Carga ${esc(p.carga??"—")}
       </div>
      </div>
- 
-     ${planBar(p,false)}
- 
+
+     <div style="
+      width:110px;
+      display:flex;
+      flex-direction:column;
+      align-items:flex-end;
+      gap:7px;
+     ">
+      <span class="plan-badge" style="
+       position:static;
+       display:inline-block;
+       margin:0;
+      ">Plan</span>
+
+      ${planBar((()=>{
+       const bloques=asArray(p.bloques);
+       const tieneZonas=bloques.some(b=>
+        Number(Array.isArray(b)?b[1]:b?.zona??b?.zone)>0
+       );
+
+       return tieneZonas
+        ?p
+        :{
+         ...p,
+         bloques:[],
+         description:p.description||
+          p.descripcion||
+          p.descripcion_editor||
+          p.notas||
+          ""
+        };
+      })(),false).replace(
+       'class="plan-visual small"',
+       'class="plan-visual small" style="height:34px;width:110px;max-width:100%;margin:0;flex:none"'
+      )}
+     </div>
+
     </div>
- 
+
     <div class="score-row">
- 
+
      ${ring}
- 
+
      <div class="score-copy">
       <b>Puntuación</b>
-      <p>${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
+      <p style="
+       font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
+       letter-spacing:normal;
+       color:#a1a1aa;
+       font-size:13px;
+       line-height:1.35;
+      ">${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
      </div>
- 
+
     </div>
+  
    </div>`;
  }
  function biciHtml(){const R=A.filter(a=>a&&a.t=="B");if(!R.length)return `${plansSection("B")}<div class="card"><h2>Ciclismo</h2><p class="k">No hay actividades de ciclismo registradas.</p></div>`;const L=last28(R),L2=R.filter(a=>a.s>=1200),R10=R.slice(0,10),mxl=maxOf(R10.map(a=>a.tl));
