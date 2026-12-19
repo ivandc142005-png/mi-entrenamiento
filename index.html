@@ -2116,10 +2116,10 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
   const notaLimpia=limpiarNotaCoach(nota);
   const coachHtml=coachIA?coachCardHtml(coachIA):"";
  
- // Tarjeta Bevel / Apple Fitness: intervalos realmente ejecutados
- const claveActividad=a.f+"|"+a.t+"|"+a.s;
-
- const tieneBloquesEj=Array.isArray(a.bloquesEj)&&a.bloquesEj.length>0;
+  // Tarjeta Bevel / Apple Fitness: intervalos realmente ejecutados
+  // Reutiliza claveActividad, declarada al principio de detalle2(a).
+ 
+  const tieneBloquesEj=Array.isArray(a.bloquesEj)&&a.bloquesEj.length>0;
 
  // Prioridad: columna 18 de la actividad.
  // Respaldo: vueltas de actividades antiguas.
