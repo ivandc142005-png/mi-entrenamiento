@@ -345,6 +345,120 @@ body.open #ov{opacity:1;pointer-events:auto}body.open #dr{transform:none}body.op
 .resumen-diario .weekly-range{font-size:12px;color:var(--s);margin-top:3px;text-transform:capitalize}
 .resumen-diario .weekly-nav{margin:0;gap:6px;flex:none}
 .resumen-diario .weekly-arrow{width:38px;height:36px;padding:0;font-size:19px;border-radius:12px}
+ /* Detalle de actividad · estilo Restortrain */
+.completed-mini{
+  position:relative;
+  padding-top:25px;
+}
+.completed-mini .plan-badge{
+  top:8px;
+  right:9px;
+}
+
+.activity-note-card{
+  margin-top:14px;
+  padding:17px;
+  border-radius:20px;
+  background:#16181d;
+  border:1px solid #ffffff12;
+  color:#fff;
+}
+.activity-note-card h2{
+  margin:0 0 12px;
+  font-size:15px;
+  font-weight:750;
+  letter-spacing:-.02em;
+  color:#fff;
+  text-transform:none;
+}
+.activity-note-card textarea{
+  display:block;
+  width:100%;
+  min-height:112px;
+  resize:vertical;
+  border:0;
+  outline:0;
+  border-radius:13px;
+  padding:12px;
+  background:#202329;
+  color:#fff;
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;
+}
+.activity-note-card textarea::placeholder{color:#858b98}
+
+.activity-note-actions{
+  display:flex;
+  justify-content:flex-end;
+  margin-top:9px;
+}
+.activity-note-save{
+  border:1px solid #ffffff18;
+  background:#ffffff0b;
+  color:#c5cad4;
+  border-radius:99px;
+  padding:7px 13px;
+  font:600 11px -apple-system,BlinkMacSystemFont,sans-serif;
+  cursor:pointer;
+}
+
+.activity-analysis-box{
+  margin-top:12px;
+  padding:15px;
+  border-radius:18px;
+  background:#16181d;
+  border:1px solid #ffffff12;
+}
+.activity-analysis-box h2{
+  margin:0 0 10px;
+  font-size:14px;
+  color:#fff;
+  text-transform:none;
+}
+.activity-analysis-box .ai-analysis-text{
+  display:block!important;
+  width:100%;
+  min-height:150px;
+  resize:vertical;
+  border:1px solid #ffffff18;
+  border-radius:12px;
+  padding:12px;
+  background:#202329;
+  color:#fff;
+  font:13px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;
+}
+
+.activity-analyze-wrap{
+  position:sticky;
+  bottom:12px;
+  z-index:8;
+  padding:18px 0 5px;
+  margin-top:10px;
+  background:linear-gradient(transparent,var(--bg) 30%);
+}
+.activity-analyze{
+  width:100%;
+  min-height:54px;
+  border:0;
+  border-radius:999px;
+  background:#fff;
+  color:#111;
+  font:750 16px -apple-system,BlinkMacSystemFont,sans-serif;
+  cursor:pointer;
+  box-shadow:0 8px 25px #0005;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:9px;
+  -webkit-appearance:none;
+}
+.activity-analyze:active{transform:scale(.985)}
+.activity-analyze svg{width:19px;height:19px;flex:none}
+
+@media(max-width:520px){
+  .activity-note-card,
+  .activity-analysis-box{padding:14px}
+  .activity-analyze-wrap{bottom:8px}
+}
 </style></head><body><div class="w">
 <div class="top">
 <div><h1>Entrenamiento</h1><div class="sub" id="fecha"></div></div>
@@ -1770,8 +1884,58 @@ function openPlanFromButton(el){
 
  if(document.body)document.body.classList.add("open");
 }
-function completedPlanHtml(a){const p=a.plan;if(!p)return "";const ring=p.puntuacion==null?"":`<svg class="score-ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20" fill="none" stroke="var(--l)" stroke-width="4"/><circle cx="24" cy="24" r="20" fill="none" stroke="#24b96b" stroke-width="4" stroke-linecap="round" stroke-dasharray="${2*Math.PI*20}" stroke-dashoffset="${2*Math.PI*20*(1-p.puntuacion/100)}" transform="rotate(-90 24 24)"/><text x="24" y="28" text-anchor="middle" font-size="13" font-weight="800" fill="var(--t)">${p.puntuacion}</text></svg>`;return `<div class="completed-plan"><h2>Entrenamiento realizado</h2><div class="completed-mini"><div><div class="completed-title">${obtenerIconoDeporte(a.t,"sm")}<span>${esc(p.titulo)}</span></div><div class="completed-meta">${esc(p.duracion||"—")} · Carga ${p.carga??"—"}</div></div>${planBar(p,false)}</div><div class="score-row">${ring}<div class="score-copy"><b>Puntuación</b><p>${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p></div></div></div>`}
-function biciHtml(){const R=A.filter(a=>a&&a.t=="B");if(!R.length)return `${plansSection("B")}<div class="card"><h2>Ciclismo</h2><p class="k">No hay actividades de ciclismo registradas.</p></div>`;const L=last28(R),L2=R.filter(a=>a.s>=1200),R10=R.slice(0,10),mxl=maxOf(R10.map(a=>a.tl));
+ function completedPlanHtml(a){
+  const p=a.plan;
+  if(!p)return "";
+ 
+  const ring=p.puntuacion==null?"":`
+   <svg class="score-ring" viewBox="0 0 48 48">
+    <circle cx="24" cy="24" r="20"
+     fill="none" stroke="var(--l)" stroke-width="4"/>
+    <circle cx="24" cy="24" r="20"
+     fill="none" stroke="#24b96b" stroke-width="4"
+     stroke-linecap="round"
+     stroke-dasharray="${2*Math.PI*20}"
+     stroke-dashoffset="${2*Math.PI*20*(1-p.puntuacion/100)}"
+     transform="rotate(-90 24 24)"/>
+    <text x="24" y="28" text-anchor="middle"
+     font-size="13" font-weight="800" fill="var(--t)">
+     ${p.puntuacion}
+    </text>
+   </svg>`;
+ 
+  return `
+   <div class="completed-plan">
+    <h2>Entrenamiento realizado</h2>
+ 
+    <div class="completed-mini">
+     <span class="plan-badge">Plan</span>
+ 
+     <div>
+      <div class="completed-title">
+       ${obtenerIconoDeporte(a.t,"sm")}
+       <span>${esc(p.titulo||"Entrenamiento")}</span>
+      </div>
+ 
+      <div class="completed-meta">
+       ${esc(p.duracion||"—")} · Carga ${p.carga??"—"}
+      </div>
+     </div>
+ 
+     ${planBar(p,false)}
+    </div>
+ 
+    <div class="score-row">
+     ${ring}
+ 
+     <div class="score-copy">
+      <b>Puntuación</b>
+      <p>${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
+     </div>
+    </div>
+   </div>`;
+ }
+ function biciHtml(){const R=A.filter(a=>a&&a.t=="B");if(!R.length)return `${plansSection("B")}<div class="card"><h2>Ciclismo</h2><p class="k">No hay actividades de ciclismo registradas.</p></div>`;const L=last28(R),L2=R.filter(a=>a.s>=1200),R10=R.slice(0,10),mxl=maxOf(R10.map(a=>a.tl));
  const rows=R10.map((a,i)=>{const p=R.slice(i+1).find(x=>x.np&&a.np)||R[i+1];return[fF(a.f),nombreSesion(a),n1(a.km,1)+" km",fD(a.s),a.np?a.np+" W "+dl(a.np,p&&p.np,0,1):"–",a.np?n1(a.np/C.ftp,2):"–",`<div class="cl">${a.tl}<div class="pbar"><i style="width:${a.tl/mxl*100}%;background:var(--b)"></i></div>${dl(a.tl,p&&p.tl)}</div>`,a.hr+" / "+a.hx,ins(a)]});
  const ch=R.filter(a=>a.np).slice(0,10).reverse();
  return`${plansSection("B")}<div class="bento">${tile(C.ftp,C.ftpNota,"W FTP")}${tile(n1(sum(L,"km")),"Últimos 28 días","km")}${tile(n1(sum(L,"s")/3600,1),"Tiempo 28 días","h")}${tile(sum(L,"tl"),"Carga 28 días")}</div>
@@ -2105,10 +2269,62 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
  
   ${intervalosHtml}
   
+    ${completedPlanHtml(a)}
+
+  <div class="activity-note-card">
+   <h2>Nota del atleta</h2>
+
+   <textarea
+    id="nota-atleta-${a.i}"
+    data-nota-atleta="${a.i}"
+    placeholder="¿Cómo te has sentido? Cuenta lo que los datos no ven: motivación, alimentación o lo duro que se te hizo."
+   >${esc((()=>{try{return localStorage.getItem("nota_atleta_"+claveActividad)||""}catch(e){return ""}})())}</textarea>
+
+   <div class="activity-note-actions">
+    <button type="button" class="activity-note-save"
+     data-save-nota="${a.i}">
+     Guardar nota
+    </button>
+   </div>
+  </div>
+
   ${(a.t=="B"||a.t=="C")
    ?coachSavedHtml(a,coachHtml||box("Resumen del entrenador",resumen(a)))
    :(coachHtml?coachHtml:(a.t=="G"?"":box("Resumen del entrenador",resumen(a))))}
-  ${(a.t=="B"||a.t=="C")?activityAiPanel(a,S):""}
+
+  <div class="activity-analysis-box ai-tools"
+   id="analysis-box-${a.i}" style="display:none">
+
+   <h2>Resumen del entrenador</h2>
+
+   <textarea
+    class="ai-analysis-text"
+    id="ai-analysis-${a.i}"
+    placeholder="Pega aquí la respuesta de Claude o ChatGPT..."
+   >${esc(readActivityAnalysis(a))}</textarea>
+
+   <div class="activity-note-actions">
+    <button type="button" class="activity-note-save"
+     data-save-analysis="${a.i}">
+     Guardar resumen
+    </button>
+   </div>
+  </div>
+
+  <div class="activity-analyze-wrap">
+   <button type="button" class="activity-analyze"
+    data-analyze-activity="${a.i}">
+
+    <svg viewBox="0 0 24 24" fill="none"
+     stroke="currentColor" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round"
+     aria-hidden="true">
+     <path d="M12 2c1 4-2 5-2 8a3 3 0 0 0 6 0c2 3 3 5 1 9a6 6 0 0 1-11-3c0-3 2-5 4-7 0 3 1 4 2 4 2-3 1-7 0-11z"/>
+    </svg>
+
+    Analizar
+   </button>
+  </div>
 
   ${box("Estadísticas generales",`<div class="k2">${t4.join("")}</div><div class="k2" style="margin-top:10px">${mas}</div>`)}
   ${hr}
@@ -2403,16 +2619,38 @@ function activityAiPrompt(a) {
   ? n1(a.v * 3.6, 1) + " km/h"
   : null;
 
+  const linkedPlan = a.plan && typeof a.plan === "object"
+  ? a.plan
+  : null;
+
  const planned = asArray(planDia(a.f));
 
- const plannedText = planned.length
-  ? planned.map(p => [
-     p.titulo,
-     p.duracion,
-     p.intensidad,
-     p.descripcion
-    ].filter(Boolean).join(" · ")).join("\n")
-  : "No consta sesión planificada en intervals.icu.";
+ const plannedText = linkedPlan
+  ? [
+     `Título: ${linkedPlan.titulo||"—"}`,
+     `Duración: ${linkedPlan.duracion||"—"}`,
+     `Carga: ${linkedPlan.carga??"—"}`,
+     `Puntuación: ${linkedPlan.puntuacion??"—"}`,
+     `Bloques: ${JSON.stringify(linkedPlan.bloques||[])}`,
+     `Comentario: ${linkedPlan.comentario||"—"}`
+    ].join("\n")
+  : planned.length
+   ? planned.map(p => [
+      p.titulo,
+      p.duracion,
+      p.intensidad,
+      p.descripcion
+     ].filter(Boolean).join(" · ")).join("\n")
+   : "No consta sesión planificada.";
+
+ const athleteNoteKey = "nota_atleta_" + key;
+ let athleteNote = "";
+
+ try{
+  athleteNote = localStorage.getItem(athleteNoteKey)||"";
+ }catch(e){
+  console.warn("No se pudo leer la nota del atleta:",e);
+ }
 
  const zones = S && Array.isArray(S.z)
   ? S.z.map((v, i) =>
@@ -2489,11 +2727,17 @@ ${zones}
 INTERVALOS EJECUTADOS
 ${intervals}
 
+PLAN VINCULADO A LA ACTIVIDAD
+${linkedPlan ? plannedText : "No hay objeto a.plan vinculado."}
+
 ENTRENAMIENTO PLANIFICADO PARA ESE DÍA
 ${plannedText}
 
 RECUPERACIÓN WHOOPSIM · ÚLTIMOS REGISTROS
 ${recoveryText}
+
+NOTA PERSONAL DEL ATLETA
+${athleteNote||"No se ha añadido ninguna nota."}
 
 INTERPRETACIÓN DE LA CARGA
 CTL = Fitness a largo plazo.
@@ -2647,6 +2891,117 @@ document.addEventListener("click", async e => {
    console.error("Error guardando análisis:", err);
    alert("No se pudo guardar el análisis en este navegador.");
   }
+ }
+});
+
+/* =====================================================
+   NOTA DEL ATLETA · ANALIZAR ACTIVIDAD
+===================================================== */
+
+// Guardado automático al perder el foco.
+document.addEventListener("focusout",e=>{
+ const el=e.target;
+
+ if(!el || !el.matches || !el.matches("[data-nota-atleta]"))return;
+
+ const index=Number(el.dataset.notaAtleta);
+ const a=Array.isArray(A)?A[index]:null;
+
+ if(!a)return;
+
+ const clave="nota_atleta_"+a.f+"|"+a.t+"|"+a.s;
+
+ try{
+  if(el.value.trim()){
+   localStorage.setItem(clave,el.value);
+  }else{
+   localStorage.removeItem(clave);
+  }
+ }catch(err){
+  console.error("No se pudo guardar la nota:",err);
+ }
+});
+
+// Guardado manual de la nota y acción Analizar.
+document.addEventListener("click",async e=>{
+ const target=e.target;
+
+ if(!target || !target.closest)return;
+
+ const saveNote=target.closest("[data-save-nota]");
+
+ if(saveNote){
+  const index=Number(saveNote.dataset.saveNota);
+  const a=Array.isArray(A)?A[index]:null;
+  const el=document.getElementById("nota-atleta-"+index);
+
+  if(!a || !el)return;
+
+  const clave="nota_atleta_"+a.f+"|"+a.t+"|"+a.s;
+
+  try{
+   if(el.value.trim()){
+    localStorage.setItem(clave,el.value);
+   }else{
+    localStorage.removeItem(clave);
+   }
+
+   saveNote.textContent="Guardado ✓";
+
+  }catch(err){
+   console.error("Error guardando la nota:",err);
+   alert("No se pudo guardar la nota en este navegador.");
+  }
+
+  return;
+ }
+
+ const analyze=target.closest("[data-analyze-activity]");
+
+ if(analyze){
+  const index=Number(analyze.dataset.analyzeActivity);
+  const a=Array.isArray(A)?A[index]:null;
+
+  if(!a)return;
+
+  const noteEl=document.getElementById("nota-atleta-"+index);
+
+  if(noteEl){
+   try{
+    const clave="nota_atleta_"+a.f+"|"+a.t+"|"+a.s;
+
+    if(noteEl.value.trim()){
+     localStorage.setItem(clave,noteEl.value);
+    }
+   }catch(err){
+    console.warn("No se pudo guardar la nota antes del análisis:",err);
+   }
+  }
+
+  const promptIA=activityAiPrompt(a);
+  const copied=await copiarTextoIA(promptIA);
+
+  const analysisBox=document.getElementById("analysis-box-"+index);
+
+  if(analysisBox){
+   analysisBox.style.display="block";
+  }
+
+  const analysisEl=document.getElementById("ai-analysis-"+index);
+
+  if(analysisEl){
+   analysisEl.focus();
+  }
+
+  analyze.textContent=copied
+   ?"✓ Prompt copiado"
+   :"No se pudo copiar";
+
+  if(!copied){
+   alert("No se pudo copiar automáticamente. Comprueba los permisos del portapapeles de Safari.");
+  }
+
+  return;
  }
 });
 
