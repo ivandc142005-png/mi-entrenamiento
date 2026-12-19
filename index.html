@@ -2057,9 +2057,64 @@ function coachCardHtml(c){
   return `<div class="card coach-ia"><h2>Resumen del entrenador</h2>${pills?`<div class="coach-ia-pills">${pills}</div>`:""}${c.resumen?`<p class="coach-ia-text">${esc(c.resumen)}</p>`:""}</div>`;
 }
 function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?gymFor(a):null,xl=["0",Math.round(a.s/60)+" min"],M=(l,v,u="")=>v==null||v===""?"":`<div class="m"><b>${v}<small>${u}</small></b><span>${l}</span></div>`;
- const nota=D.notas&&D.notas[a.f+"|"+a.n]||(o?"Registrado con Bevel":""),ok=S&&S.hr&&S.hr.length>1;
- let coachIA=null;try{coachIA=obtenerCoachIA(a,nota)}catch(errCoach){console.error(errCoach)}
- const notaLimpia=limpiarNotaCoach(nota),coachHtml=coachIA?coachCardHtml(coachIA):"";
+  const claveActividad=a.f+"|"+a.t+"|"+a.s;
+  const filaActividad=Array.isArray(D.act?.[a.i])?D.act[a.i]:[];
+ 
+  // El ID y la descripción vienen de las columnas exportadas por actualizar.py.
+  const idActividad=filaActividad[16]!=null
+   ?String(filaActividad[16])
+   :"";
+ 
+  const descripcionNube=String(filaActividad[19]||"");
+ 
+  // Extrae el texto delimitado por las marcas de intervals.icu.
+  const extraerBloque=(texto,marca)=>{
+   const inicio=texto.indexOf(marca);
+   if(inicio<0)return "";
+ 
+   const contenido=texto.slice(inicio+marca.length);
+   const siguiente=contenido.search(/(?:📝\s*\[Nota Atleta\]|🤖\s*\[Coach IA\])\s*:/);
+ 
+   return (siguiente>=0?contenido.slice(0,siguiente):contenido).trim();
+  };
+ 
+  const notaNube=extraerBloque(
+   descripcionNube,
+   "📝 [Nota Atleta]:"
+  );
+ 
+  const coachNube=extraerBloque(
+   descripcionNube,
+   "🤖 [Coach IA]:"
+  );
+ 
+  // Prioridad: localStorage. Si no hay datos locales, usar intervals.icu.
+  let notaLocal="";
+  let coachLocal="";
+ 
+  try{
+   notaLocal=localStorage.getItem("nota_atleta_"+claveActividad)||"";
+   coachLocal=localStorage.getItem(aiActivityKey(a))||"";
+  }catch(err){
+   console.warn("No se pudo leer localStorage:",err);
+  }
+ 
+  const nota=notaLocal||notaNube||
+   (D.notas&&D.notas[a.f+"|"+a.n])||
+   (o?"Registrado con Bevel":"");
+ 
+  const resumenEntrenador=coachLocal||coachNube;
+ 
+  const ok=S&&S.hr&&S.hr.length>1;
+  let coachIA=null;
+  try{
+   coachIA=obtenerCoachIA(a,nota);
+  }catch(errCoach){
+   console.error(errCoach);
+  }
+ 
+  const notaLimpia=limpiarNotaCoach(nota);
+  const coachHtml=coachIA?coachCardHtml(coachIA):"";
  
  // Tarjeta Bevel / Apple Fitness: intervalos realmente ejecutados
  const claveActividad=a.f+"|"+a.t+"|"+a.s;
@@ -2167,6 +2222,199 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
    ["Carga",a.tl??"—"],
    ["Tipo",tipo]
   ];
+
+   // Registrar los eventos una sola vez, aunque se abran muchas actividades.
+ if(!window.__activitySyncEvents){
+
+  window.__activitySyncEvents=true;
+
+  // Actualizar las tarjetas visuales mientras se escribe.
+  document.addEventListener("input",e=>{
+   const el=e.target;
+   if(!el)return;
+
+   let preview=null;
+
+   if(el.matches("[data-nota-atleta]")){
+    preview=document.getElementById(
+     "nota-preview-"+el.dataset.notaAtleta
+    );
+   }else if(el.matches(".ai-analysis-text")){
+    const index=el.id.replace("ai-analysis-","");
+    preview=document.getElementById("coach-preview-"+index);
+   }
+
+   if(preview){
+    preview.textContent=el.value;
+    const toggle=preview.nextElementSibling;
+    if(toggle)toggle.style.display=el.value.length>180?"inline-block":"none";
+   }
+  });
+
+  // Expandir o contraer las tarjetas de texto.
+  document.addEventListener("click",e=>{
+   const target=e.target;
+   if(!target||!target.closest)return;
+
+   const toggle=target.closest("[data-expand-text]");
+   if(!toggle)return;
+
+   const el=document.getElementById(toggle.dataset.expandText);
+   if(!el)return;
+
+   const expanded=el.dataset.expanded==="1";
+
+   el.dataset.expanded=expanded?"0":"1";
+   el.style.webkitLineClamp=expanded?"4":"unset";
+   el.style.lineClamp=expanded?"4":"unset";
+   el.style.display=expanded?"-webkit-box":"block";
+
+   toggle.textContent=expanded?"Ver más":"Ver menos";
+  });
+
+  // Guardar ambos textos y enviarlos a GitHub Actions.
+  document.addEventListener("click",async e=>{
+   const target=e.target;
+   if(!target||!target.closest)return;
+
+   const button=target.closest("[data-sync-activity]");
+   if(!button)return;
+
+   const index=Number(button.dataset.syncActivity);
+   const actividad=Array.isArray(A)?A[index]:null;
+   if(!actividad)return;
+
+   const notaEl=document.getElementById("nota-atleta-"+index);
+   const coachEl=document.getElementById("ai-analysis-"+index);
+   const status=document.getElementById("sync-status-"+index);
+
+   if(!notaEl||!coachEl)return;
+
+   const fila=Array.isArray(D.act?.[index])?D.act[index]:[];
+   const idActividad=fila[16]!=null?String(fila[16]):"";
+
+   if(!idActividad){
+    if(status)status.textContent="No se encuentra el ID de intervals.icu en datos.js.";
+    return;
+   }
+
+   const nota=notaEl.value.trim();
+   const coach=coachEl.value.trim();
+
+   const clave=actividad.f+"|"+actividad.t+"|"+actividad.s;
+
+   // Guardado local inmediato.
+   try{
+    if(nota)localStorage.setItem("nota_atleta_"+clave,nota);
+    else localStorage.removeItem("nota_atleta_"+clave);
+
+    if(coach)localStorage.setItem(aiActivityKey(actividad),coach);
+    else localStorage.removeItem(aiActivityKey(actividad));
+
+   }catch(err){
+    console.error("Error guardando los textos:",err);
+    if(status)status.textContent="No se pudieron guardar los textos localmente.";
+    return;
+   }
+
+   // Actualizar las tarjetas sin recargar la página.
+   const notaPreview=document.getElementById("nota-preview-"+index);
+   const coachPreview=document.getElementById("coach-preview-"+index);
+
+   if(notaPreview)notaPreview.textContent=nota;
+   if(coachPreview)coachPreview.textContent=coach;
+
+   const textoFormateado=[
+    "📝 [Nota Atleta]: "+(nota||""),
+    "🤖 [Coach IA]: "+(coach||"")
+   ].join("\n\n");
+
+   const tokenKey="gh_token";
+   let token="";
+
+   try{
+    token=localStorage.getItem(tokenKey)||"";
+   }catch(err){
+    console.warn("No se pudo leer el token de GitHub:",err);
+   }
+
+   if(!token){
+    const entered=prompt("Introduce tu token personal de GitHub para sincronizar la actividad.");
+    if(entered===null){
+     if(status)status.textContent="Guardado en este dispositivo. Sin sincronizar.";
+     return;
+    }
+
+    token=entered.trim();
+    if(!token){
+     if(status)status.textContent="Falta el token de GitHub.";
+     return;
+    }
+
+    try{
+     localStorage.setItem(tokenKey,token);
+    }catch(err){
+     console.warn("No se pudo guardar el token:",err);
+    }
+   }
+
+   button.disabled=true;
+   button.textContent="Enviando…";
+
+   try{
+    const endpoint=
+     `https://api.github.com/repos/${encodeURIComponent(GITHUB_USER)}/${encodeURIComponent(GITHUB_REPO)}/actions/workflows/${encodeURIComponent(GITHUB_WORKFLOW)}/dispatches`;
+
+    const response=await fetch(endpoint,{
+     method:"POST",
+     headers:{
+      "Authorization":"Bearer "+token,
+      "Accept":"application/vnd.github+json",
+      "X-GitHub-Api-Version":"2022-11-28",
+      "Content-Type":"application/json"
+     },
+     body:JSON.stringify({
+      ref:"main",
+      inputs:{
+       sync_act_id:idActividad,
+       sync_act_texto:textoFormateado
+      }
+     })
+    });
+
+    if(!response.ok){
+     let detail="";
+     try{
+      const data=await response.json();
+      detail=data.message||"";
+     }catch(err){}
+
+     throw new Error(
+      "GitHub respondió "+response.status+
+      (detail?": "+detail:"")
+     );
+    }
+
+    if(status){
+     status.textContent="Guardado en la web y enviado a intervals.icu ✓";
+    }
+
+    button.textContent="Enviado ✓";
+
+   }catch(err){
+    console.error("Error sincronizando la actividad:",err);
+
+    if(status){
+     status.textContent="Guardado localmente, pero no se pudo enviar: "+err.message;
+    }
+
+    button.textContent="Reintentar sincronización";
+
+   }finally{
+    button.disabled=false;
+   }
+  });
+ }
 
   return `
    <div style="
@@ -2283,29 +2531,34 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
   
     ${completedPlanHtml(a)}
 
-  <div class="activity-note-card">
+   <div class="activity-note-card">
    <h2>Nota del atleta</h2>
 
    <textarea
     id="nota-atleta-${a.i}"
     data-nota-atleta="${a.i}"
     placeholder="¿Cómo te has sentido? Cuenta lo que los datos no ven: motivación, alimentación o lo duro que se te hizo."
-   >${esc((()=>{try{return localStorage.getItem("nota_atleta_"+claveActividad)||""}catch(e){return ""}})())}</textarea>
+   >${esc(notaLocal||notaNube)}</textarea>
+
+   <div class="activity-note-preview"
+    id="nota-preview-${a.i}"
+    style="white-space:pre-wrap;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;margin-top:10px;font-size:13px;color:var(--s)"
+   >${esc(notaLocal||notaNube)}</div>
+
+   <button type="button" class="activity-note-save"
+    data-expand-text="nota-preview-${a.i}"
+    style="display:none">Ver más</button>
 
    <div class="activity-note-actions">
     <button type="button" class="activity-note-save"
-     data-save-nota="${a.i}">
-     Guardar nota
+     data-sync-activity="${a.i}">
+     Guardar y sincronizar
     </button>
    </div>
   </div>
 
-  ${(a.t=="B"||a.t=="C")
-   ?coachSavedHtml(a,coachHtml||box("Resumen del entrenador",resumen(a)))
-   :(coachHtml?coachHtml:(a.t=="G"?"":box("Resumen del entrenador",resumen(a))))}
-
   <div class="activity-analysis-box ai-tools"
-   id="analysis-box-${a.i}" style="display:none">
+   id="analysis-box-${a.i}" style="display:block">
 
    <h2>Resumen del entrenador</h2>
 
@@ -2313,14 +2566,29 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
     class="ai-analysis-text"
     id="ai-analysis-${a.i}"
     placeholder="Pega aquí la respuesta de Claude o ChatGPT..."
-   >${esc(readActivityAnalysis(a))}</textarea>
+   >${esc(coachLocal||coachNube)}</textarea>
+
+   <div class="activity-note-preview"
+    id="coach-preview-${a.i}"
+    style="white-space:pre-wrap;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;margin-top:10px;font-size:13px;color:var(--s)"
+   >${esc(coachLocal||coachNube)}</div>
+
+   <button type="button" class="activity-note-save"
+    data-expand-text="coach-preview-${a.i}"
+    style="display:none">Ver más</button>
 
    <div class="activity-note-actions">
     <button type="button" class="activity-note-save"
-     data-save-analysis="${a.i}">
-     Guardar resumen
+     data-sync-activity="${a.i}">
+     Guardar y sincronizar
     </button>
    </div>
+  </div>
+
+  <div id="sync-status-${a.i}"
+   role="status"
+   aria-live="polite"
+   style="font-size:11px;color:var(--s);text-align:center;margin:8px 0">
   </div>
 
   <div class="activity-analyze-wrap">
