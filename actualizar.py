@@ -1680,7 +1680,7 @@ for a in activities:
     distance=number(a,"distance",default=0) or 0
     km=round(distance/1000,2)
     elev=round(number(a,"total_elevation_gain",default=0) or 0)
-    avg_w=number(a,"average_watts")
+    avg_w=number({"watts": a.get("average_watts") or a.get("icu_average_watts") or a.get("icu_weighted_avg_watts")}, "watts")
     np=number(a,"icu_weighted_avg_watts","weighted_average_watts")
     load=number(a,"icu_training_load","training_load",default=0) or 0
     hr=number(a,"average_heartrate")
