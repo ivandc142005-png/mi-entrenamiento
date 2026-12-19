@@ -719,12 +719,19 @@ const mean=a=>{a=asArray(a).map(Number).filter(Number.isFinite);return a.reduce(
 const asArray=v=>Array.isArray(v)?v:[],asObject=v=>v&&typeof v==="object"&&!Array.isArray(v)?v:{},safeValues=v=>Array.isArray(v)?v:Object.values(asObject(v)),maxOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.max.apply(null,a):fallback},minOf=(v,fallback=0)=>{const a=asArray(v).map(Number).filter(Number.isFinite);return a.length?Math.min.apply(null,a):fallback};
 const HOY=iso(new Date()),esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 const W=(()=>{const base=safeValues(D.bienestar).map(r=>Array.isArray(r)?({f:r[0],ctl:r[1],atl:r[2],rhr:r[3],hrv:r[4],sue:r[5],vo2:r[7],pasos:r[8],peso:r[9]}):({...asObject(r),f:r&& (r.date??r.f),rhr:r&&(r.restingHR??r.rhr),sue:r&&(r.sleepHours??(r.sleepSecs!=null?Number(r.sleepSecs)/3600:null)),vo2:r&&(r.vo2max??r.vo2)})).filter(x=>x&&x.f);const detailed=safeValues(D.bienestarDetallado).filter(x=>x&&typeof x==="object"&&!Array.isArray(x)).map(x=>{const z=asObject(x),q=asObject(z.source||z.raw||z);const pick=(...ks)=>{for(const k of ks){const v=z[k]??q[k];if(v!==undefined&&v!==null&&v!=="")return v}return null};return {...z,f:z.date??z.f,ctl:z.ctl,atl:z.atl,rhr:z.restingHR??z.rhr,hrv:z.hrv,sue:z.sleepHours??(z.sleepSecs!=null?Number(z.sleepSecs)/3600:null),sc:z.sleepScore??z.sc,vo2:z.vo2max,pasos:z.steps??z.pasos,peso:z.weight??z.peso,sleepSecs:pick("sleepSecs","SleepSecs"),timeInBedSecs:pick("timeInBedSecs","TimeInBedSecs","timeInBed"),remSecs:pick("remSecs","REMSleep","remSleepSecs","REMSeconds"),deepSecs:pick("deepSecs","DeepSleep","deepSleepSecs","DeepSleepSecs"),lightSecs:pick("lightSecs","LightSleep","lightSleepSecs","LightSleepSecs"),awakeSecs:pick("awakeSecs","AwakeTime","awakeTimeSecs","AwakeSecs"),sleepStart:pick("sleepStart","sleep_start","SleepStart","sleepStartTime","bedtime"),sleepEnd:pick("sleepEnd","sleep_end","SleepEnd","sleepEndTime","wakeTime"),sleepEfficiency:pick("sleepEfficiency","SleepEfficiency")}});const byDate=new Map(base.map(x=>[x.f,x]));detailed.forEach(x=>{if(x.f)byDate.set(x.f,{...asObject(byDate.get(x.f)),...x})});return Array.from(byDate.values()).sort((a,b)=>String(a.f||"").localeCompare(String(b.f||"")))})();
-const A=asArray(D.act).filter(Array.isArray).map((r,i)=>({
- i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],
- pm:r[6]||r[7],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],
- v:r[12],dc:r[13],plan:r[14]||null,
- bloquesEj:r[18]
-}));
+const A=asArray(D.act).filter(Array.isArray).map((r,i)=>{
+  const planRaw=r[19];
+ 
+  return {
+   i,f:r[0],t:r[1],n:r[2],km:r[3],s:r[4],d:r[5],
+   pm:r[6]||r[7],np:r[7],tl:r[8],hr:r[9],hx:r[10],rpe:r[11],
+   v:r[12],dc:r[13],
+   plan:planRaw&&typeof planRaw==="object"&&!Array.isArray(planRaw)
+    &&typeof planRaw.titulo==="string"
+    ?planRaw:null,
+   bloquesEj:r[18]
+  };
+ });
 const PLAN=asObject(D.planSemanal); if(!Array.isArray(PLAN.semanas))PLAN.semanas=[];
 const semanaPlan=f=>(PLAN.semanas||[]).find(w=>w.inicio===mon(f))||null;
 const planDia=f=>{const w=semanaPlan(f);return w&&w.dias?w.dias[f]||[]:[]};
@@ -1757,6 +1764,30 @@ function planSegments(plan){
 
  if(steps.length){
   steps.forEach(st=>expandPlanStep(st,out));
+
+ }else if(Array.isArray(plan?.bloques)&&plan.bloques.length){
+
+  plan.bloques.forEach(b=>{
+   const duracion=Number(
+    Array.isArray(b)?b[0]:
+    b?.duracion??b?.duration??b?.segundos??b?.minutos
+   );
+
+   const zonaRaw=Array.isArray(b)?b[1]:b?.zona;
+   const zona=Number(zonaRaw);
+   const z=Math.max(1,Math.min(5,zona||1));
+
+   if(!Number.isFinite(duracion)||duracion<=0)return;
+
+   out.push({
+    sec:duracion,
+    texto:Array.isArray(b)
+     ?"Z"+z
+     :String(b?.texto??b?.titulo??b?.nombre??"Z"+z),
+    zona:Number.isFinite(zona)?z:null
+   });
+  });
+
  }else{
   parsePlanDescription(
    plan.description??plan.descripcion??plan.descripcion_editor??""
@@ -1776,7 +1807,7 @@ function planSegments(plan){
  return out.map(x=>{
   const zona=x.zona;
   const z=Math.max(1,Math.min(5,Number(zona)||1));
- 
+
   return {
    sec:x.sec,
    min:x.sec/60,
@@ -1898,29 +1929,44 @@ function openPlanFromButton(el){
 }
  function completedPlanHtml(a){
   const p=a.plan;
-  if(!p)return "";
  
-  const ring=p.puntuacion==null?"":`
+  if(!p||typeof p!=="object")return "";
+ 
+  const puntuacion=Number(p.puntuacion);
+  const score=Number.isFinite(puntuacion)
+   ?Math.max(0,Math.min(100,puntuacion))
+   :null;
+ 
+  const colorScore=score===null?"#8b93a7":
+   score>=75?"#30D158":
+   score>=50?"#FF9F0A":
+   "#FF453A";
+ 
+  const ring=score===null?"":`
    <svg class="score-ring" viewBox="0 0 48 48">
     <circle cx="24" cy="24" r="20"
      fill="none" stroke="var(--l)" stroke-width="4"/>
+ 
     <circle cx="24" cy="24" r="20"
-     fill="none" stroke="#24b96b" stroke-width="4"
+     fill="none" stroke="${colorScore}" stroke-width="4"
      stroke-linecap="round"
      stroke-dasharray="${2*Math.PI*20}"
-     stroke-dashoffset="${2*Math.PI*20*(1-p.puntuacion/100)}"
+     stroke-dashoffset="${2*Math.PI*20*(1-score/100)}"
      transform="rotate(-90 24 24)"/>
+ 
     <text x="24" y="28" text-anchor="middle"
      font-size="13" font-weight="800" fill="var(--t)">
-     ${p.puntuacion}
+     ${score}
     </text>
    </svg>`;
  
   return `
    <div class="completed-plan">
+ 
     <h2>Entrenamiento realizado</h2>
  
     <div class="completed-mini">
+ 
      <span class="plan-badge">Plan</span>
  
      <div>
@@ -1930,20 +1976,23 @@ function openPlanFromButton(el){
       </div>
  
       <div class="completed-meta">
-       ${esc(p.duracion||"—")} · Carga ${p.carga??"—"}
+       ${esc(p.duracion||"—")} · Carga ${esc(p.carga??"—")}
       </div>
      </div>
  
      ${planBar(p,false)}
+ 
     </div>
  
     <div class="score-row">
+ 
      ${ring}
  
      <div class="score-copy">
       <b>Puntuación</b>
       <p>${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
      </div>
+ 
     </div>
    </div>`;
  }
@@ -2065,7 +2114,10 @@ function detalle2(a){const S=asObject(D.series)[a.f+"|"+a.t+"|"+a.s],o=a.t=="G"?
    ?String(filaActividad[16])
    :"";
  
-  const descripcionNube=String(filaActividad[19]||"");
+  const descripcionNube=
+   typeof filaActividad[19]==="string"
+    ?filaActividad[19]
+    :"";
  
   // Extrae el texto delimitado por las marcas de intervals.icu.
   const extraerBloque=(texto,marca)=>{
