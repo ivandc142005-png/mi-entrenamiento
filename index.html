@@ -1959,6 +1959,7 @@ function openPlanFromButton(el){
     <h2>Entrenamiento realizado</h2>
 
     
+    
     <div class="completed-mini">
     
       <div>
@@ -1981,6 +1982,7 @@ function openPlanFromButton(el){
       <div style="
         width:112px;
         min-width:112px;
+        max-width:112px;
         flex-shrink:0;
         display:flex;
         flex-direction:column;
@@ -1994,36 +1996,27 @@ function openPlanFromButton(el){
           margin:0;
         ">Plan</span>
     
-        ${planBar((()=>{
-          const planOriginal = a.plan || {};
+        ${(()=>{
+          const planesDelDia = asArray(planDia(a.f));
     
-          const tieneZonasReales =
-            Array.isArray(planOriginal.bloques) &&
-            planOriginal.bloques.length > 0 &&
-            planOriginal.bloques.every(
-              b => b && b.zona != null
-            );
+          const deporteActividad = String(a.t || "")
+            .trim()
+            .toLowerCase();
     
-          return {
-            deporte: a.t,
-            fecha: a.f,
-            titulo: planOriginal.titulo || p.titulo,
-            description:
-              planOriginal.notas ||
-              planOriginal.description ||
-              "",
-            descripcion:
-              planOriginal.notas ||
-              planOriginal.description ||
-              "",
-            bloques: tieneZonasReales
-              ? planOriginal.bloques
-              : null
-          };
-        })(), false).replace(
-          'class="plan-visual small"',
-          'class="plan-visual small" style="height:34px;width:112px;min-width:112px;max-width:112px;flex-shrink:0;margin:0;display:block"'
-        )}
+          const eventoReal = planesDelDia.find(e =>
+            e &&
+            String(e.deporte || "").trim().toLowerCase() === deporteActividad
+          );
+    
+          if (!eventoReal) {
+            return '<div style="width:112px;height:34px;flex-shrink:0"></div>';
+          }
+    
+          return planBar(eventoReal, false).replace(
+            'class="plan-visual small"',
+            'class="plan-visual small" style="height:34px;width:112px;min-width:112px;max-width:112px;flex-shrink:0;margin:0;display:block"'
+          );
+        })()}
     
       </div>
     
