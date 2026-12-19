@@ -1049,23 +1049,35 @@ const semanaInner=()=>{
    <div class="chips weekly-sports">${["B","C","G","O"].filter(t=>bt(t)).map(t=>`<span class="chip"><i class="dot" style="background:${TC[t]}"></i> ${TN[t]} <b>${bt(t)}</b></span>`).join("")}</div>
    <div class="weekly-insight">${as.length?`<b>${tl>ptl&&ptl?"Carga superior":tl<ptl&&ptl?"Carga inferior":"Actividad semanal"}</b><span>${ptl?`Has acumulado ${tl} puntos de carga frente a ${ptl} la semana anterior.`:`Has acumulado ${tl} puntos de carga esta semana.`} ${plannedCount?`Adherencia registrada: ${completedCount} de ${plannedCount} sesiones planificadas.`:"No hay planificación registrada para esta semana."}</span>`:"<b>Semana sin actividad</b><span>No hay sesiones registradas en este periodo.</span>"}</div>`;
   
-  return`<div class="weekly-head">
-   <div>
-    <h2>Resumen semanal</h2>
-    <div class="weekly-range">${fF(m0)} – ${fF(fin)}</div>
-   </div>
-   <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end">
-    <button class="wb" type="button" data-copy-weekly>
-     Copiar resumen semanal
-    </button>
-    <div class="wk weekly-nav">
-     <button class="wb weekly-arrow" type="button" data-w="-1"
-      aria-label="Semana anterior" ${SO<=MINO?"disabled":""}>&lt;</button>
-     <button class="wb weekly-arrow" type="button" data-w="1"
-      aria-label="Semana siguiente" ${SO>=0?"disabled":""}>&gt;</button>
+  return`
+   <div class="weekly-head">
+    <div>
+     <h2>Resumen semanal</h2>
+     <div class="weekly-range">${fF(m0)} – ${fF(fin)}</div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end">
+     <button class="wb" type="button" data-copy-weekly>
+      Copiar resumen semanal
+     </button>
+
+     <div class="wk weekly-nav">
+      <button class="wb weekly-arrow" type="button" data-w="-1"
+       aria-label="Semana anterior" ${SO<=MINO?"disabled":""}>&lt;</button>
+
+      <button class="wb weekly-arrow" type="button" data-w="1"
+       aria-label="Semana siguiente" ${SO>=0?"disabled":""}>&gt;</button>
+     </div>
     </div>
    </div>
-  </div>
+
+   ${summary}
+
+   <div class="weekly-calendar-title">Actividades de la semana</div>
+
+   <div class="week">
+    ${Array.from({length:7},(_,i)=>dayCard(addD(m0,i))).join("")}
+   </div>
   `;
 
  };
