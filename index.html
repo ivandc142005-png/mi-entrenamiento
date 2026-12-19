@@ -1958,76 +1958,94 @@ function openPlanFromButton(el){
  
     <h2>Entrenamiento realizado</h2>
 
-       <div class="completed-mini">
-
-     <div>
-      <div class="completed-title">
-       ${obtenerIconoDeporte(a.t,"sm")}
-       <span>${esc(p.titulo||"Entrenamiento")}</span>
+    
+    <div class="completed-mini">
+    
+      <div>
+        <div class="completed-title">
+          ${obtenerIconoDeporte(a.t,"sm")}
+          <span>${esc(p.titulo||"Entrenamiento")}</span>
+        </div>
+    
+        <div class="completed-meta" style="
+          font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
+          letter-spacing:normal;
+          color:#a1a1aa;
+          font-size:13px;
+          line-height:1.35;
+        ">
+          ${esc(p.duracion||"—")} · Carga ${esc(p.carga??"—")}
+        </div>
       </div>
-
-      <div class="completed-meta" style="
-       font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
-       letter-spacing:normal;
-       color:#a1a1aa;
-       font-size:13px;
-       line-height:1.35;
+    
+      <div style="
+        width:112px;
+        min-width:112px;
+        flex-shrink:0;
+        display:flex;
+        flex-direction:column;
+        align-items:flex-end;
+        gap:7px;
       ">
-       ${esc(p.duracion||"—")} · Carga ${esc(p.carga??"—")}
+    
+        <span class="plan-badge" style="
+          position:static;
+          display:inline-block;
+          margin:0;
+        ">Plan</span>
+    
+        ${planBar((()=>{
+          const planOriginal = a.plan || {};
+    
+          const tieneZonasReales =
+            Array.isArray(planOriginal.bloques) &&
+            planOriginal.bloques.length > 0 &&
+            planOriginal.bloques.every(
+              b => b && b.zona != null
+            );
+    
+          return {
+            deporte: a.t,
+            fecha: a.f,
+            titulo: planOriginal.titulo || p.titulo,
+            description:
+              planOriginal.notas ||
+              planOriginal.description ||
+              "",
+            descripcion:
+              planOriginal.notas ||
+              planOriginal.description ||
+              "",
+            bloques: tieneZonasReales
+              ? planOriginal.bloques
+              : null
+          };
+        })(), false).replace(
+          'class="plan-visual small"',
+          'class="plan-visual small" style="height:34px;width:112px;min-width:112px;max-width:112px;flex-shrink:0;margin:0;display:block"'
+        )}
+    
       </div>
-     </div>
-
-     <div style="
-      width:110px;
-      display:flex;
-      flex-direction:column;
-      align-items:flex-end;
-      gap:7px;
-     ">
-      <span class="plan-badge" style="
-       position:static;
-       display:inline-block;
-       margin:0;
-      ">Plan</span>
-
-       ${planBar((()=>{
-       const planAdaptado={
-        deporte:a.t,
-        fecha:a.f,
-        titulo:p.titulo,
-        description:p.notas||p.description||"",
-        descripcion:p.notas||"",
-        bloques:Array.isArray(p.bloques)&&
-         p.bloques.some(b=>b&&b.zona!=null)
-          ?p.bloques
-          :null
-       };
-
-       return planAdaptado;
-      })(),false).replace(
-       'class="plan-visual small"',
-       'class="plan-visual small" style="height:34px;width:110px;max-width:100%;margin:0;flex:none"'
-      )}
-     </div>
-
+    
     </div>
-
+    
     <div class="score-row">
-
-     ${ring}
-
-     <div class="score-copy">
-      <b>Puntuación</b>
-      <p style="
-       font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
-       letter-spacing:normal;
-       color:#a1a1aa;
-       font-size:13px;
-       line-height:1.35;
-      ">${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
-     </div>
-
+    
+      ${ring}
+    
+      <div class="score-copy">
+        <b>Puntuación</b>
+        <p style="
+          font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
+          letter-spacing:normal;
+          color:#a1a1aa;
+          font-size:13px;
+          line-height:1.35;
+        ">${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
+      </div>
+    
     </div>
+
   
    </div>`;
  }
