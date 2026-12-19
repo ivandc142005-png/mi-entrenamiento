@@ -1954,93 +1954,92 @@ function openPlanFromButton(el){
    </svg>`;
  
   return `
-   <div class="completed-plan">
- 
-    <h2>Entrenamiento realizado</h2>
+   
+<div class="completed-plan">
 
-    
-    
-    <div class="completed-mini">
-    
-      <div>
-        <div class="completed-title">
-          ${obtenerIconoDeporte(a.t,"sm")}
-          <span>${esc(p.titulo||"Entrenamiento")}</span>
-        </div>
-    
-        <div class="completed-meta" style="
-          font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
-          letter-spacing:normal;
-          color:#a1a1aa;
-          font-size:13px;
-          line-height:1.35;
-        ">
-          ${esc(p.duracion||"—")} · Carga ${esc(p.carga??"—")}
-        </div>
+  <h2>Entrenamiento realizado</h2>
+
+  <div class="completed-mini">
+
+    <div>
+      <div class="completed-title">
+        ${obtenerIconoDeporte(a.t,"sm")}
+        <span>${esc(p.titulo||"Entrenamiento")}</span>
       </div>
-    
-      <div style="
-        width:112px;
-        min-width:112px;
-        max-width:112px;
-        flex-shrink:0;
-        display:flex;
-        flex-direction:column;
-        align-items:flex-end;
-        gap:7px;
+
+      <div class="completed-meta" style="
+        font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
+        letter-spacing:normal;
+        color:#a1a1aa;
+        font-size:13px;
+        line-height:1.35;
       ">
-    
-        <span class="plan-badge" style="
-          position:static;
-          display:inline-block;
-          margin:0;
-        ">Plan</span>
-    
-        ${(()=>{
-          const planesDelDia = asArray(planDia(a.f));
-    
-          const deporteActividad = String(a.t || "")
-            .trim()
-            .toLowerCase();
-    
-          const eventoReal = planesDelDia.find(e =>
-            e &&
-            String(e.deporte || "").trim().toLowerCase() === deporteActividad
-          );
-    
-          if (!eventoReal) {
-            return '<div style="width:112px;height:34px;flex-shrink:0"></div>';
-          }
-    
-          return planBar(eventoReal, false).replace(
-            'class="plan-visual small"',
-            'class="plan-visual small" style="height:34px;width:112px;min-width:112px;max-width:112px;flex-shrink:0;margin:0;display:block"'
-          );
-        })()}
-    
+        ${esc(p.duracion||"—")} · Carga ${esc(p.carga??"—")}
       </div>
-    
-    </div>
-    
-    <div class="score-row">
-    
-      ${ring}
-    
-      <div class="score-copy">
-        <b>Puntuación</b>
-        <p style="
-          font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
-          letter-spacing:normal;
-          color:#a1a1aa;
-          font-size:13px;
-          line-height:1.35;
-        ">${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
-      </div>
-    
     </div>
 
-  
-   </div>`;
+    <div style="
+      width:112px;
+      min-width:112px;
+      max-width:112px;
+      flex-shrink:0;
+      display:flex;
+      flex-direction:column;
+      align-items:flex-end;
+      gap:7px;
+    ">
+
+      <span class="plan-badge" style="
+        position:static;
+        display:inline-block;
+        margin:0;
+      ">Plan</span>
+
+      ${(()=>{
+        const planesDelDia = asArray(planDia(a.f));
+
+        const deporteActividad = String(a.t || "")
+          .trim()
+          .toLowerCase();
+
+        const eventoReal = planesDelDia.find(e =>
+          e &&
+          String(e.deporte || "").trim().toLowerCase() === deporteActividad
+        );
+
+        if (!eventoReal) {
+          return '<div style="width:112px;height:34px;flex-shrink:0"></div>';
+        }
+
+        return planBar(eventoReal, false).replace(
+          'class="plan-visual small"',
+          'class="plan-visual small" style="display:flex;flex-direction:row;align-items:flex-end;justify-content:flex-start;gap:2px;width:112px;min-width:112px;max-width:112px;height:34px;min-height:34px;max-height:34px;flex-shrink:0;overflow:hidden;margin:0;padding:0;box-sizing:border-box;white-space:nowrap"'
+        );
+      })()}
+
+    </div>
+
+  </div>
+
+  <div class="score-row">
+
+    ${ring}
+
+    <div class="score-copy">
+      <b>Puntuación</b>
+      <p style="
+        font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;
+        letter-spacing:normal;
+        color:#a1a1aa;
+        font-size:13px;
+        line-height:1.35;
+      ">${esc(p.comentario||"Entrenamiento vinculado al plan.")}</p>
+    </div>
+
+  </div>
+
+</div>
+`;
  }
  function biciHtml(){const R=A.filter(a=>a&&a.t=="B");if(!R.length)return `${plansSection("B")}<div class="card"><h2>Ciclismo</h2><p class="k">No hay actividades de ciclismo registradas.</p></div>`;const L=last28(R),L2=R.filter(a=>a.s>=1200),R10=R.slice(0,10),mxl=maxOf(R10.map(a=>a.tl));
  const rows=R10.map((a,i)=>{const p=R.slice(i+1).find(x=>x.np&&a.np)||R[i+1];return[fF(a.f),nombreSesion(a),n1(a.km,1)+" km",fD(a.s),a.np?a.np+" W "+dl(a.np,p&&p.np,0,1):"–",a.np?n1(a.np/C.ftp,2):"–",`<div class="cl">${a.tl}<div class="pbar"><i style="width:${a.tl/mxl*100}%;background:var(--b)"></i></div>${dl(a.tl,p&&p.tl)}</div>`,a.hr+" / "+a.hx,ins(a)]});
