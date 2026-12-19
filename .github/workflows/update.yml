@@ -60,12 +60,29 @@ jobs:
 
       - name: Guardar cambios
         run: |
-          if ! git diff --quiet -- datos.js; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+  
             git add datos.js
-            git commit -m "Actualizar datos de entrenamiento"
-            git push
-          else
-            echo "datos.js no ha cambiado."
-          fi
+  
+            if ! git diff --cached --quiet; then
+              git commit -m "Actualizar datos de entrenamiento"
+            fi
+  
+            # Integrar cambios remotos antes de publicar.
+            git pull --rebase origin main
+  
+            # Reintentar el push si coincide con otra ejecución.
+            for i in 1 2 3; do
+              if git push origin HEAD:main; then
+                echo "Cambios publicados correctamente."
+                exit 0
+              fi
+  
+              echo "Push rechazado. Actualizando rama remota..."
+              git pull --rebase origin main
+              sleep 2
+            done
+  
+            echo "No se pudieron publicar los cambios."
+            exit 1
